@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.15';
+const GAS_VERSION = '2026.12.16';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -190,6 +190,21 @@ function doGetInner_(e) {
     let d = null, err = null;
     try { d = cotData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
     return json({ ok: !!d, version: GAS_VERSION, error: err || COT_LAST_ERR, cot: d, contracts: COT_CONTRACTS.map(function (c) { return { code: c.code, g: c.g, size: c.size, n: c.n }; }) });
+  }
+  if (action === 'btcnet') {
+    let d = null, err = null;
+    try { d = btcnetData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || BN_LAST_ERR, btcnet: d, hist: btcnetHist_(120), feeHi: ntf_().feeHi });
+  }
+  if (action === 'cm') {
+    let d = null, err = null;
+    try { d = cmData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || CM_LAST_ERR, cm: d });
+  }
+  if (action === 'l2') {
+    let d = null, err = null;
+    try { d = l2Data_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || L2_LAST_ERR, l2: d });
   }
   if (action === 'news') {
     const days = Math.max(1, Math.min(NEWS_LATEST_DAYS, Number(e.parameter.days) || 3));
@@ -1096,9 +1111,10 @@ function pmDigestMain_() {
     const day = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M月d日');
     let mac = null;
     try { mac = pmMacroSection_(); } catch (e) { Logger.log('天気図をまとめに入れられません: ' + e); }
-    let ml = null, flow = null, optS = null, newsS = null, usS = null, deals = null, hl2S = null, fundS = null, okxS = null, cgS = null, cmpS = null, cotS = null;
+    let ml = null, flow = null, optS = null, newsS = null, usS = null, deals = null, hl2S = null, fundS = null, okxS = null, cgS = null, cmpS = null, cotS = null, chS = null;
     if (ntf_().kalshi) { try { cmpS = pmCmpSection_(); } catch (e) { Logger.log('Kalshi とのずれをまとめに入れられません: ' + e); } }
     if (ntf_().dCot) { try { cotS = pmCotSection_(); } catch (e) { Logger.log('CME の建玉 (CFTC) をまとめに入れられません: ' + e); } }
+    if (ntf_().dChain) { try { chS = pmChainSection_(); } catch (e) { Logger.log('オンチェーンをまとめに入れられません: ' + e); } }
     if (ntf_().dNews) { try { newsS = pmNewsSection_(); } catch (e) { Logger.log('ニュースをまとめに入れられません: ' + e); } }
     if (ntf_().dFund) { try { fundS = pmFundSection_(); } catch (e) { Logger.log('資金調達をまとめに入れられません: ' + e); } }
     if (ntf_().dHl2) { try { hl2S = pmHl2Section_(); } catch (e) { Logger.log('Hyperliquid の金庫・大口をまとめに入れられません: ' + e); } }
@@ -1116,7 +1132,7 @@ function pmDigestMain_() {
       + sec('新しく出てきた市場', fresh, 'ありませんでした') + '\n'
       + (cmpS ? cmpS.text + '\n' : '')
       + (newsS ? newsS.text + '\n' : '') + (fundS ? fundS.text + '\n' : '')
-      + (ml ? ml.text + '\n' : '') + (usS ? usS.text + '\n' : '') + (hl2S ? hl2S.text + '\n' : '') + (okxS ? okxS.text + '\n' : '') + (cotS ? cotS.text + '\n' : '') + (cgS ? cgS.text + '\n' : '') + (optS ? optS.text + '\n' : '') + (flow ? flow.text + '\n' : '') + (deals ? deals.text + '\n' : '')
+      + (ml ? ml.text + '\n' : '') + (usS ? usS.text + '\n' : '') + (hl2S ? hl2S.text + '\n' : '') + (okxS ? okxS.text + '\n' : '') + (cotS ? cotS.text + '\n' : '') + (chS ? chS.text + '\n' : '') + (cgS ? cgS.text + '\n' : '') + (optS ? optS.text + '\n' : '') + (flow ? flow.text + '\n' : '') + (deals ? deals.text + '\n' : '')
       + '■ 記録の状況\n・台帳 ' + st.markets + '件 ／ 決着済み ' + st.resolved + '件' + (st.since ? ' ／ ' + st.since + ' から記録中' : '') + (st.error ? '\n・⚠ ' + st.error : '') + pmHealthLine_() + '\n\n'
       + '※ ポリマーケット記録アプリが毎朝' + PM_DIGEST_HOUR + '時に送っています。売買はしていません。';
     const h = function (title, list, empty) {
@@ -1131,7 +1147,7 @@ function pmDigestMain_() {
       to: to, subject: '【ポリマーケット】' + day + 'のまとめ' + (mac ? ' ' + mac.sky[1] + mac.sky[2] : '') + (movers.length ? ' — 大きな動き' + movers.length + '件' : ''), body: text,
       htmlBody: pmMailHtml_('🗞 ' + day + ' のまとめ', (mac ? '<tr><td style="padding:6px 0 2px;font-weight:700;font-size:15px">🌐 相場の天気図</td></tr>' + mac.html : '') + h('📈 24時間で大きく動いた市場', movers, '大きな動きはありませんでした')
         + h('⭐ ウォッチ中の市場', watch, 'ウォッチ中の市場はありません') + h('🆕 新しく出てきた市場', fresh, 'ありませんでした')
-        + (cmpS ? cmpS.html : '') + (newsS ? newsS.html : '') + (fundS ? fundS.html : '') + (ml ? ml.html : '') + (usS ? usS.html : '') + (hl2S ? hl2S.html : '') + (okxS ? okxS.html : '') + (cotS ? cotS.html : '') + (cgS ? cgS.html : '') + (optS ? optS.html : '') + (flow ? flow.html : '') + (deals ? deals.html : '')),
+        + (cmpS ? cmpS.html : '') + (newsS ? newsS.html : '') + (fundS ? fundS.html : '') + (ml ? ml.html : '') + (usS ? usS.html : '') + (hl2S ? hl2S.html : '') + (okxS ? okxS.html : '') + (cotS ? cotS.html : '') + (chS ? chS.html : '') + (cgS ? cgS.html : '') + (optS ? optS.html : '') + (flow ? flow.html : '') + (deals ? deals.html : '')),
     });
     props.setProperty('PM_DIGEST_LAST', new Date().toISOString());
     if (cotS && cotS.rep) props.setProperty('COT_DIGEST_REP', cotS.rep);   // この週報はまとめに入れた (次からは1行だけ)
@@ -1740,7 +1756,7 @@ const pmP_ = function (p) { return p == null || isNaN(p) ? '-' : (Math.round(p *
  */
 function pmReport_(opt) {
   const days = Math.max(1, Math.min(365, Number(opt.days) || 30));
-  const parts = Array.isArray(opt.parts) && opt.parts.length ? opt.parts : ['macro', 'watch', 'alerts', 'resolve', 'kalshi', 'hl', 'llama', 'opt', 'news', 'us', 'deals', 'hl2', 'fund', 'cg', 'okx', 'cot'];
+  const parts = Array.isArray(opt.parts) && opt.parts.length ? opt.parts : ['macro', 'watch', 'alerts', 'resolve', 'kalshi', 'hl', 'llama', 'opt', 'news', 'us', 'deals', 'hl2', 'fund', 'cg', 'okx', 'cot', 'chain'];
   const to = pmJstDay_(Date.now()), from = pmDayAdd_(to, -days);
   const cat = pmLoadCatalog_();
   const ja = pmLoadJson_('tr.json');
@@ -1910,6 +1926,7 @@ function pmReport_(opt) {
   if (parts.indexOf('cg') >= 0) { try { cgReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 14. 暗号資産の市場全体 (CoinGecko)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('okx') >= 0) { try { okxReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 15. 取引所の先物 (OKX)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('cot') >= 0) { try { cotReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 16. CME のビットコイン・イーサ先物の建玉 (CFTC 週報)', '(読み出せませんでした: ' + e + ')', ''); } }
+  if (parts.indexOf('chain') >= 0) { try { chainReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 17. オンチェーン (ビットコインのネットワーク・指標・L2)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('fund') >= 0) { try { fundReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 13. 資金調達 (ニュースから)', '(読み出せませんでした: ' + e + ')', ''); } }
   const text = lines.join('\n');
   return { ok: true, text: text, chars: text.length, from: from, to: to };
@@ -4985,6 +5002,455 @@ function cotReportLines_(from) {
 }
 
 // =====================================================================
+//  オンチェーン (ビットコインのネットワーク・オンチェーン指標・L2 の比較)。どれもキー不要
+//    (A) mempool.space … 送金手数料・メモリプール・難易度調整・ハッシュレート・ブロックの高さ (部分ごとに別々に取る)
+//    (B) Coin Metrics の community API … BTC・ETH の時価総額・MVRV・アクティブアドレス・取引の数・手数料・供給量 (日ごと・約400日)
+//        実現時価総額 (CapRealUSD) は community では取れない (2026-12 に確かめた) ので、時価総額 ÷ MVRV で求める
+//    (C) growthepie の fundamentals.json … L2 ごとのアクティブアドレス・取引の数・手数料・TVL・ステーブルコイン (直近90日)
+//    定期の取得 (SIDE_JOBS) の btcnet・cm・l2。読み取りの文はサーバーで作る (売買のすすめは書かない)
+// =====================================================================
+
+const BN_API = 'https://mempool.space/api';
+const BN_TTL = 55 * 60000;           // ふだんの取得 (SIDE_JOBS の btcnet) はこれより新しければ取りに行かない
+const CH_FORCE_MIN = 10 * 60000;     // 「取り直す」(force) でも10分以内なら取りに行かない
+const BN_FEE_COOL = 12 * 3600000;    // 手数料の通知は12時間に1回まで
+const CM_URL = 'https://community-api.coinmetrics.io/v4/timeseries/asset-metrics';
+const CM_METRICS = ['CapMrktCurUSD', 'CapMVRVCur', 'AdrActCnt', 'TxCnt', 'FeeTotNtv', 'SplyCur'];
+const CM_ASSETS = ['btc', 'eth'];
+const CM_DAYS = 400, CM_MAX_PAGES = 4;
+const CM_TTL = 6 * 3600000 - 5 * 60000;   // 日ごとの数字なので6時間 (5分早くても取り直す)
+const L2_URL = 'https://api.growthepie.xyz/v1/fundamentals.json';
+const L2_TTL = 6 * 3600000 - 5 * 60000;
+const L2_METRICS = ['daa', 'txcount', 'fees_paid_usd', 'tvl', 'stables_mcap'];
+const L2_MUST = ['base', 'arbitrum', 'optimism', 'zksync_era', 'linea', 'scroll', 'starknet'];
+const L2_SERIES = ['base', 'arbitrum', 'optimism'];
+const L2_TOP = 10;
+const L2_NAMES = { ethereum: 'Ethereum (本体)', base: 'Base', arbitrum: 'Arbitrum One', arbitrum_nova: 'Arbitrum Nova', optimism: 'OP Mainnet', zksync_era: 'ZKsync Era',
+  linea: 'Linea', scroll: 'Scroll', starknet: 'Starknet', polygon_zkevm: 'Polygon zkEVM', polygon_pos: 'Polygon PoS', mantle: 'Mantle', taiko: 'Taiko', unichain: 'Unichain',
+  worldchain: 'World Chain', soneium: 'Soneium', ink: 'Ink', celo: 'Celo', mode: 'Mode', manta: 'Manta', metis: 'Metis', blast: 'Blast', zora: 'Zora', ronin: 'Ronin',
+  megaeth: 'MegaETH', robinhood: 'Robinhood Chain', fraxtal: 'Fraxtal', plume: 'Plume', lisk: 'Lisk', swell: 'Swellchain', redstone: 'Redstone', imx: 'Immutable X', loopring: 'Loopring' };
+let BN_LAST_ERR = null, CM_LAST_ERR = null, L2_LAST_ERR = null;
+
+const chR_ = function (x, n) { if (x == null || !isFinite(x)) return null; const m = Math.pow(10, n || 0); return Math.round(x * m) / m; };
+const chAvg_ = function (a) { a = a.filter(function (x) { return x != null && isFinite(x); }); return a.length ? a.reduce(function (s, x) { return s + x; }, 0) / a.length : null; };
+const chChg_ = function (now, before) { return now == null || before == null || !before ? null : chR_((now / before - 1) * 100, 1); };
+/** 符号つきの % (+1.2% / −3.4%) */
+function chPct_(x) { return x == null ? '-' : (x >= 0 ? '+' : '−') + Math.abs(x) + '%'; }
+/** 数の書き方: 1.2億 / 89.2万 / 9,876 */
+function chCnt_(x) {
+  if (x == null) return '-';
+  const a = Math.abs(x);
+  if (a >= 1e8) return (Math.round(x / 1e6) / 100) + '億';
+  if (a >= 1e4) return (Math.round(x / 1e3) / 10) + '万';
+  return Math.round(x).toLocaleString();
+}
+/** ドルの書き方: 1.23兆ドル / 4.5億ドル / 12万ドル */
+function chUsd_(v) { if (v == null) return '-'; return Math.abs(v) >= 1e12 ? (Math.round(v / 1e10) / 100) + '兆ドル' : pmMoneyJa_(v); }
+function chMd_(t) { return Utilities.formatDate(new Date(t), 'Asia/Tokyo', 'M/d'); }
+
+// ---------- (A) ビットコインのネットワーク (mempool.space) ----------
+function btcnetCache_() { try { return JSON.parse(pmRead_('btcnet-latest.json') || 'null'); } catch (e) { return null; } }
+/** 取り直し (部分ごとに別々。落ちた部分は前回の値のまま errors に名前)。全部落ちて前回も無い時だけ投げる */
+function btcnetData_(force) {
+  BN_LAST_ERR = null;
+  const prev = btcnetCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : BN_TTL)) return prev;
+  const p = prev || {};
+  const d = { at: now, fees: p.fees || null, mempool: p.mempool || null, diff: p.diff || null, hash: p.hash || null, height: p.height == null ? null : p.height, read: [], errors: [] };
+  let okN = 0, firstErr = null;
+  const num = function (x) { const v = Number(x); return x == null || !isFinite(v) ? null : v; };
+  const part = function (name, fn) {
+    try { fn(); okN++; }
+    catch (e) { d.errors.push(name); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('mempool.space の' + name + 'を取得できません: ' + e); }
+  };
+  part('送金手数料', function () {
+    const j = JSON.parse(macroFetchText_(BN_API + '/v1/fees/recommended'));
+    if (!j || num(j.fastestFee) == null) throw new Error('手数料の形が違います');
+    d.fees = { fast: chR_(num(j.fastestFee), 1), half: chR_(num(j.halfHourFee), 1), hour: chR_(num(j.hourFee), 1), eco: chR_(num(j.economyFee), 1), min: chR_(num(j.minimumFee), 1) };
+  });
+  part('メモリプール', function () {
+    const j = JSON.parse(macroFetchText_(BN_API + '/mempool'));
+    if (!j || num(j.count) == null || num(j.vsize) == null) throw new Error('メモリプールの形が違います');
+    d.mempool = { count: num(j.count), vsizeMB: chR_(num(j.vsize) / 1e6, 1), feesBtc: chR_((num(j.total_fee) || 0) / 1e8, 3) };   // vsize は vB・total_fee は sats
+  });
+  part('難易度調整', function () {
+    const j = JSON.parse(macroFetchText_(BN_API + '/v1/difficulty-adjustment'));
+    if (!j || num(j.progressPercent) == null || num(j.difficultyChange) == null) throw new Error('難易度調整の形が違います');
+    d.diff = { progress: chR_(num(j.progressPercent), 1), change: chR_(num(j.difficultyChange), 2), retarget: num(j.estimatedRetargetDate),
+      remainingBlocks: num(j.remainingBlocks), prev: chR_(num(j.previousRetarget), 2), next: num(j.nextRetargetHeight) };
+  });
+  part('ハッシュレート', function () {
+    const j = JSON.parse(macroFetchText_(BN_API + '/v1/mining/hashrate/3m'));
+    const s = ((j && j.hashrates) || []).filter(function (x) { return x && num(x.timestamp) && num(x.avgHashrate) > 0; })
+      .map(function (x) { return [new Date(num(x.timestamp) * 1000).toISOString().slice(0, 10), chR_(num(x.avgHashrate) / 1e18, 1)]; }).slice(-90);   // H/s → EH/s
+    if (!s.length) throw new Error('ハッシュレートが空でした');
+    const v = s.map(function (x) { return x[1]; }), n = v.length, a7 = chAvg_(v.slice(-7));
+    const cur = num(j.currentHashrate) ? chR_(num(j.currentHashrate) / 1e18, 1) : v[n - 1];
+    // 1日ごとの値はぶれが大きいので、直近7日の平均を、その前の7日 (d7)・30日前の7日 (d30) の平均と比べる
+    d.hash = { cur: cur, avg7: chR_(a7, 1), d7: n >= 14 ? chChg_(a7, chAvg_(v.slice(-14, -7))) : null, d30: n >= 37 ? chChg_(a7, chAvg_(v.slice(-37, -30))) : null, s: s };
+  });
+  part('ブロックの高さ', function () {
+    const h = num(String(macroFetchText_(BN_API + '/blocks/tip/height')).trim());
+    if (!h) throw new Error('ブロックの高さが数ではありません');
+    d.height = h;
+  });
+  if (!okN) {
+    BN_LAST_ERR = 'mempool.space に接続できません (' + firstErr + ')';
+    if (!prev) throw new Error(BN_LAST_ERR);
+    prev.errors = d.errors; prev.errAt = now;
+    pmWrite_('btcnet-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
+    return prev;
+  }
+  d.read = btcnetRead_(d);
+  pmWrite_('btcnet-latest.json', JSON.stringify(d));
+  // 日ごとの行 (日本時間の日付。その日の最後の値で上書き)
+  const day = pmJstDay_(now), name = 'btcnet-' + day.slice(0, 7) + '.json';
+  try {
+    const f = pmLoadJson_(name);
+    f[day] = { fast: d.fees ? d.fees.fast : null, eco: d.fees ? d.fees.eco : null, mempoolMB: d.mempool ? d.mempool.vsizeMB : null,
+      hashEH: d.hash ? d.hash.cur : null, diffProg: d.diff ? d.diff.progress : null };
+    pmWrite_(name, JSON.stringify(f));
+  } catch (e) { Logger.log(name + ' を保存できません: ' + e); }
+  return d;
+}
+/** 日ごとの記録 (直近 days 日) → { 日付: { fast, eco, mempoolMB, hashEH, diffProg } } */
+function btcnetHist_(days) {
+  const from = pmJstDay_(Date.now() - days * 86400000), out = {};
+  hlMonths_(Date.now(), Math.ceil(days / 28) + 1).forEach(function (m) {
+    let f = {};
+    try { f = pmLoadJson_('btcnet-' + m + '.json'); } catch (e) {}
+    Object.keys(f).forEach(function (k) { if (k >= from) out[k] = f[k]; });
+  });
+  return out;
+}
+/** 手数料 (速い・sat/vB) の混み具合 */
+function btcnetFeeLv_(fast) { return fast == null ? '' : fast <= 3 ? 'とても空いています' : fast <= 10 ? '空いています' : fast <= 30 ? 'ふつうです' : fast <= 80 ? '混んでいます' : 'とても混んでいます'; }
+function btcnetRead_(d) {
+  const out = [];
+  const f = d.fees;
+  if (f && f.fast != null) {
+    out.push('送金手数料の目安は「速い」' + f.fast + ' sat/vB・「安い」' + (f.eco == null ? '-' : f.eco) + ' sat/vB で、' + btcnetFeeLv_(f.fast)
+      + (f.fast > 30 ? '。送金や NFT・新しいトークンなどの需要が多く、混雑している時に上がります' : f.fast <= 10 ? '。取引の需要が少なく、ネットワークが空いている状態です' : ''));
+  }
+  const m = d.mempool;
+  if (m) {
+    out.push('承認待ちの取引 (メモリプール) は ' + chCnt_(m.count) + '件・' + m.vsizeMB + ' MB (ブロックおよそ ' + Math.max(1, Math.round(m.vsizeMB)) + '個分) です'
+      + (m.vsizeMB >= 100 ? '。たまっているので、手数料が上がりやすい状態です' : m.vsizeMB < 3 ? '。ほとんどたまっていません' : ''));
+  }
+  const df = d.diff;
+  if (df && df.change != null) {
+    out.push('次の難易度調整は ' + (df.retarget ? chMd_(df.retarget) + ' ごろ' : '-') + ' (あと ' + (df.remainingBlocks == null ? '-' : df.remainingBlocks.toLocaleString()) + ' ブロック・'
+      + df.progress + '% 進んだところ) で、いまの見込みは ' + chPct_(df.change) + ' です。'
+      + (df.change >= 1 ? '上がると、同じ設備で掘れるビットコインが減り、採掘業者 (マイナー) の負担が重くなります'
+        : df.change <= -1 ? '下がると、同じ設備で掘れるビットコインが増え、採掘業者 (マイナー) の負担が軽くなります' : 'ほとんど変わらない見込みです')
+      + (df.progress < 25 ? ' (始まったばかりなので、見込みはまだ変わりやすいです)' : ''));
+  }
+  const h = d.hash;
+  if (h && h.cur != null) {
+    out.push('ハッシュレート (採掘に使われている計算力) は ' + h.cur + ' EH/s' + (h.d30 != null ? ' で、7日平均は30日前より ' + chPct_(h.d30) : '') + '。'
+      + (h.d7 != null && h.d7 <= -10 ? 'この1週間で急に下がっています (' + chPct_(h.d7) + ')。採算が悪くなった採掘業者が機械を止めている可能性があります'
+        : h.d30 != null && h.d30 >= 3 ? '上がっているのは、採掘への投資が続いているしるしです'
+        : h.d30 != null && h.d30 <= -3 ? '下がっていて、採掘をやめる業者が出ている可能性があります' : 'ほぼ横ばいです'));
+  }
+  return out;
+}
+/** 定期の取得 (SIDE_JOBS の btcnet): 取り直し、手数料が高ければ知らせる。全部落ちたら投げる (見張りに出る) */
+function btcnetRecord_() {
+  const d = btcnetData_(false);
+  if (BN_LAST_ERR) throw new Error(BN_LAST_ERR);
+  btcnetAlert_(d);
+  return d;
+}
+/** 手数料 (速い) が feeHi sat/vB 以上 → 1通 (12時間に1回、BN_FEE_SENT)。手数料が取れなかった回は知らせない */
+function btcnetAlert_(d) {
+  const props = PropertiesService.getScriptProperties(), to = pmMailTo_(), NT = ntf_(), now = Date.now();
+  if (!to || !pmMailOn_('PM_ALERT_ON') || !NT.btcfee || !d || !d.fees || d.fees.fast == null) return false;
+  if ((d.errors || []).indexOf('送金手数料') >= 0 || d.fees.fast < NT.feeHi) return false;
+  if (now - Number(props.getProperty('BN_FEE_SENT') || 0) < BN_FEE_COOL) return false;
+  const f = d.fees;
+  MailApp.sendEmail({ to: to, subject: '【ポリマーケット】ビットコインの送金手数料が高くなっています: 速い ' + f.fast + ' sat/vB',
+    body: 'ビットコインの送金手数料の目安が、基準 (' + NT.feeHi + ' sat/vB) を超えました (' + Utilities.formatDate(new Date(now), 'Asia/Tokyo', 'M/d HH:mm') + ')。\n\n'
+      + '・速い ' + f.fast + ' ／ 30分 ' + (f.half == null ? '-' : f.half) + ' ／ 1時間 ' + (f.hour == null ? '-' : f.hour) + ' ／ 安い ' + (f.eco == null ? '-' : f.eco) + ' sat/vB\n'
+      + (d.mempool ? '・承認待ちの取引 (メモリプール) ' + chCnt_(d.mempool.count) + '件・' + d.mempool.vsizeMB + ' MB\n' : '')
+      + '\n■ いまの読み取り\n' + (d.read || []).map(function (x) { return '・' + x; }).join('\n')
+      + '\n\nsat/vB = 取引の大きさ (仮想バイト) 1つあたりに払う手数料 (1 sat = 0.00000001 BTC)。手数料が高い時は、送金や NFT・新しいトークンなどの需要が多く混雑しています。\n'
+      + '※ ポリマーケット記録アプリからの自動通知です (データ: mempool.space)。売買はしていません。' });
+  props.setProperty('BN_FEE_SENT', String(now));
+  return true;
+}
+
+// ---------- (B) オンチェーン指標 (Coin Metrics community API) ----------
+function cmCache_() { try { return JSON.parse(pmRead_('cm-latest.json') || 'null'); } catch (e) { return null; } }
+/** 行 → [日付, 時価総額 (10億ドル), MVRV, アクティブアドレス, 取引の数, 手数料 (その通貨), 供給量] の日付順 */
+function cmSeries_(rows, asset) {
+  const by = {};
+  rows.forEach(function (r) {
+    if (!r || r.asset !== asset || typeof r.time !== 'string' || !/^\d{4}-\d{2}-\d{2}/.test(r.time)) return;
+    const n = function (k) { const v = Number(r[k]); return r[k] == null || r[k] === '' || !isFinite(v) ? null : v; };
+    const mc = n('CapMrktCurUSD');
+    by[r.time.slice(0, 10)] = [r.time.slice(0, 10), mc == null ? null : chR_(mc / 1e9, 2), chR_(n('CapMVRVCur'), 3), n('AdrActCnt'), n('TxCnt'), chR_(n('FeeTotNtv'), 2), chR_(n('SplyCur'), 0)];
+  });
+  return Object.keys(by).sort().map(function (k) { return by[k]; });
+}
+/** MVRV の目安: low (1 未満) / mid (1〜2) / high (2〜3) / hot (3 以上) */
+function cmZone_(m) { return m == null ? null : m < 1 ? 'low' : m < 2 ? 'mid' : m < 3 ? 'high' : 'hot'; }
+const CM_ZONE_JA = { low: '平均の買値より安い', mid: 'ふつう', high: 'やや高め', hot: '過熱' };
+/** いまの値と変化 (アクティブアドレス・取引の数は7日平均どうしで比べる) */
+function cmDerive_(s) {
+  const n = s.length - 1;
+  if (n < 0) return null;
+  const L = s[n];
+  const a7 = function (i, back) { const e = n - back; return e - 6 < 0 ? null : chAvg_(s.slice(e - 6, e + 1).map(function (r) { return r[i]; })); };
+  const real = function (r) { return r && r[1] != null && r[2] ? r[1] / r[2] : null; };   // 実現時価総額 = 時価総額 ÷ MVRV (10億ドル)
+  const r30 = n >= 30 ? s[n - 30] : null;
+  const ms = s.slice(-365).map(function (r) { return r[2]; }).filter(function (x) { return x != null; });
+  const px = L[1] != null && L[6] ? L[1] * 1e9 / L[6] : null;
+  return { d: L[0], mcap: L[1], mvrv: L[2], zone: cmZone_(L[2]), real: chR_(real(L), 2), real30: chChg_(real(L), real(r30)), mvrv30: r30 ? r30[2] : null,
+    mvrvHi: ms.length ? Math.max.apply(null, ms) : null, mvrvLo: ms.length ? Math.min.apply(null, ms) : null,
+    aa: L[3], aa7: chR_(a7(3, 0), 0), aa30: chChg_(a7(3, 0), a7(3, 30)), tx: L[4], tx7: chR_(a7(4, 0), 0), tx30: chChg_(a7(4, 0), a7(4, 30)),
+    fee: L[5], feeUsd: px != null && L[5] != null ? Math.round(L[5] * px) : null, px: px == null ? null : chR_(px, 2), sply: L[6] };
+}
+function cmRead_(asset, o) {
+  if (!o) return [];
+  const out = [];
+  if (o.mvrv != null) {
+    out.push('MVRV (時価総額 ÷ 実現時価総額) は ' + o.mvrv.toFixed(2) + ' で、「' + CM_ZONE_JA[o.zone] + '」の水準です'
+      + (o.zone === 'low' ? ' (1 未満)。平均すると、持っている人の買値より値段が安い状態です。歴史的には底に近いことが多かった水準ですが、さらに下がることもあります'
+        : o.zone === 'mid' ? ' (1〜2)' : o.zone === 'high' ? ' (2〜3)。持っている人の多くに利益が出ている状態です'
+        : ' (3 以上)。歴史的には天井に近いことが多かった水準ですが、先のことは分かりません'));
+  }
+  if (o.real != null) {
+    out.push('実現時価総額 (それぞれのコインが最後に動いた時の値段で数えた合計) は ' + chUsd_(o.real * 1e9) + (o.real30 != null ? ' で、30日で ' + chPct_(o.real30) : '') + '。'
+      + (o.real30 == null ? '' : o.real30 >= 2 ? '前より高い値段でコインが動いていて、新しいお金が入ってきています' : o.real30 <= -2 ? '前より安い値段で手放す動きが多く、お金が出ていっています' : 'お金の出入りはほぼ横ばいです'));
+  }
+  if (o.aa7 != null) {
+    out.push('アクティブアドレス (1日に使われたアドレスの数・7日平均) は ' + chCnt_(o.aa7) + (o.aa30 != null ? ' で、30日前より ' + chPct_(o.aa30) : '')
+      + (o.aa30 == null ? '' : o.aa30 >= 10 ? '。使う人が増えています' : o.aa30 <= -10 ? '。使う人が減っています' : ''));
+  }
+  if (o.tx7 != null) {
+    out.push('取引の数 (1日・7日平均) は ' + chCnt_(o.tx7) + '件' + (o.tx30 != null ? ' で、30日前より ' + chPct_(o.tx30) : '')
+      + (o.tx30 == null ? '' : o.tx30 >= 10 ? '。ネットワークがよく使われています' : o.tx30 <= -10 ? '。使われ方が落ち着いています' : ''));
+  }
+  if (o.fee != null) out.push('1日に払われた手数料の合計は ' + o.fee.toLocaleString() + ' ' + asset.toUpperCase() + (o.feeUsd != null ? ' (約' + chUsd_(o.feeUsd) + ')' : ''));
+  return out;
+}
+/** 取り直し (6時間より新しければ取りに行かない。force でも10分以内なら同じ)。落ちたら前回のまま errors (前回も無ければ投げる) */
+function cmData_(force) {
+  CM_LAST_ERR = null;
+  const prev = cmCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : CM_TTL)) return prev;
+  let rows = [];
+  try {
+    const start = pmDayAdd_(pmJstDay_(now), -CM_DAYS);
+    let token = null, pages = 0;
+    do {
+      const url = CM_URL + '?assets=' + CM_ASSETS.join(',') + '&metrics=' + CM_METRICS.join(',') + '&frequency=1d&page_size=1000&start_time=' + start
+        + (token ? '&next_page_token=' + encodeURIComponent(token) : '');
+      const j = JSON.parse(macroFetchText_(url));
+      if (!j || !Array.isArray(j.data)) throw new Error('Coin Metrics の形が違います');
+      rows = rows.concat(j.data);
+      token = typeof j.next_page_token === 'string' && j.next_page_token ? j.next_page_token : null;
+      pages++;
+    } while (token && pages < CM_MAX_PAGES);
+    if (!rows.length) throw new Error('Coin Metrics のデータが空でした');
+  } catch (e) {
+    CM_LAST_ERR = 'Coin Metrics を取得できませんでした: ' + String(e && e.message || e).slice(0, 120);
+    if (!prev) throw new Error(CM_LAST_ERR);
+    prev.errors = [CM_LAST_ERR]; prev.errAt = now;
+    pmWrite_('cm-latest.json', JSON.stringify(prev));
+    return prev;
+  }
+  const d = { at: now, assets: {}, read: {}, errors: [] };
+  CM_ASSETS.forEach(function (a) {
+    const s = cmSeries_(rows, a);
+    if (!s.length) {
+      d.errors.push(a.toUpperCase() + ' の行がありませんでした');
+      if (prev && prev.assets && prev.assets[a]) { d.assets[a] = prev.assets[a]; d.read[a] = (prev.read || {})[a] || []; }
+      return;
+    }
+    const last = cmDerive_(s);
+    d.assets[a] = { s: s, last: last };
+    d.read[a] = cmRead_(a, last);
+  });
+  if (!Object.keys(d.assets).length) {
+    CM_LAST_ERR = 'Coin Metrics に BTC・ETH の行がありませんでした';
+    if (!prev) throw new Error(CM_LAST_ERR);
+    return prev;
+  }
+  pmWrite_('cm-latest.json', JSON.stringify(d));
+  return d;
+}
+function cmRecord_() {
+  const d = cmData_(false);
+  if (CM_LAST_ERR) throw new Error(CM_LAST_ERR);
+  return d;
+}
+
+// ---------- (C) L2 の比較 (growthepie) ----------
+function l2Cache_() { try { return JSON.parse(pmRead_('l2-latest.json') || 'null'); } catch (e) { return null; } }
+function l2Name_(k) { return L2_NAMES[k] || k.split('_').map(function (w) { return w.charAt(0).toUpperCase() + w.slice(1); }).join(' '); }
+/** 1つのチェーン・指標: 流れ (アドレス・取引・手数料) は直近7日の平均を前の7日と、残高 (TVL・ステーブルコイン) は最後の日を7日前と比べる */
+function l2Stat_(o, stock) {
+  if (!o) return null;
+  const ds = Object.keys(o).sort();
+  if (!ds.length) return null;
+  const last = ds[ds.length - 1];
+  if (stock) { const p = o[pmDayAdd_(last, -7)]; return { v: o[last], p: p == null ? null : p, c7: chChg_(o[last], p), d: last }; }
+  const w = function (a, b) { const lo = pmDayAdd_(last, a), hi = pmDayAdd_(last, b); return chAvg_(ds.filter(function (x) { return x >= lo && x <= hi; }).map(function (x) { return o[x]; })); };
+  const v = w(-6, 0), p = w(-13, -7);
+  return { v: v, p: p, c7: chChg_(v, p), d: last };
+}
+function l2Data_(force) {
+  L2_LAST_ERR = null;
+  const prev = l2Cache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : L2_TTL)) return prev;
+  let rows;
+  try {
+    rows = JSON.parse(macroFetchText_(L2_URL, { headers: { 'User-Agent': NEWS_UA, Accept: 'application/json' } }));
+    if (!Array.isArray(rows) || !rows.length) throw new Error('growthepie のデータが空でした');
+  } catch (e) {
+    L2_LAST_ERR = 'growthepie (L2 の比較) を取得できませんでした: ' + String(e && e.message || e).slice(0, 120);
+    if (!prev) throw new Error(L2_LAST_ERR);
+    prev.errors = [L2_LAST_ERR]; prev.errAt = now;
+    pmWrite_('l2-latest.json', JSON.stringify(prev));
+    return prev;
+  }
+  // 使う指標だけ残す (元のファイルは大きいので、ここで小さくする)
+  const by = {};
+  rows.forEach(function (r) {
+    if (!r || L2_METRICS.indexOf(r.metric_key) < 0 || typeof r.origin_key !== 'string' || !/^[a-z0-9_]{1,40}$/.test(r.origin_key) || typeof r.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(r.date)) return;
+    const v = Number(r.value);
+    if (r.value == null || !isFinite(v)) return;
+    const c = by[r.origin_key] = by[r.origin_key] || {};
+    (c[r.metric_key] = c[r.metric_key] || {})[r.date] = v;
+  });
+  rows = null;
+  const R = function (x, n) { return x == null ? null : chR_(x, n); };
+  const all = Object.keys(by).filter(function (k) { return k !== 'all_l2s' && k !== 'multiple'; }).map(function (k) {
+    const m = by[k], aa = l2Stat_(m.daa), tx = l2Stat_(m.txcount), fee = l2Stat_(m.fees_paid_usd), tvl = l2Stat_(m.tvl, true), st = l2Stat_(m.stables_mcap, true);
+    return { k: k, n: l2Name_(k), d: aa ? aa.d : tx ? tx.d : null,
+      aa: aa ? R(aa.v, 0) : null, aa7: aa ? aa.c7 : null, tx: tx ? R(tx.v, 0) : null, tx7: tx ? tx.c7 : null,
+      fee: fee ? R(fee.v, 0) : null, fee7: fee ? fee.c7 : null, feeP: fee ? fee.p : null, aaP: aa ? aa.p : null,
+      tvl: tvl ? R(tvl.v, 0) : null, tvl7: tvl ? tvl.c7 : null, st: st ? R(st.v, 0) : null, st7: st ? st.c7 : null };
+  });
+  const eth = all.filter(function (c) { return c.k === 'ethereum'; })[0] || null;
+  const l2s = all.filter(function (c) { return c.k !== 'ethereum' && c.aa != null; }).sort(function (a, b) { return b.aa - a.aa; });
+  if (!l2s.length) {
+    L2_LAST_ERR = 'growthepie に L2 のアクティブアドレスがありませんでした';
+    if (!prev) throw new Error(L2_LAST_ERR);
+    return prev;
+  }
+  const list = l2s.slice(0, L2_TOP).concat(l2s.slice(L2_TOP).filter(function (c) { return L2_MUST.indexOf(c.k) >= 0; }));
+  const sum = function (k) { return l2s.reduce(function (s, c) { return s + (c[k] || 0); }, 0); };
+  const tot = { aa: Math.round(sum('aa')), aa7: chChg_(sum('aa'), sum('aaP')), fee: Math.round(sum('fee')), fee7: chChg_(sum('fee'), sum('feeP')), n: l2s.length };
+  const base = l2s.filter(function (c) { return c.k === 'base'; })[0];
+  const strip = function (c) { const o = {}; Object.keys(c).forEach(function (x) { if (x !== 'feeP' && x !== 'aaP') o[x] = c[x]; }); return o; };
+  const s = {};
+  L2_SERIES.forEach(function (k) {
+    const o = by[k] && by[k].daa;
+    if (o) s[k] = Object.keys(o).sort().slice(-90).map(function (x) { return [x, Math.round(o[x])]; });
+  });
+  const d = { at: now, date: l2s.reduce(function (m, c) { return c.d && c.d > m ? c.d : m; }, ''), eth: eth ? strip(eth) : null, list: list.map(strip), tot: tot,
+    share: { base: base && tot.aa ? chR_(base.aa / tot.aa * 100, 1) : null }, s: s, read: [], errors: [] };
+  d.read = l2Read_(d);
+  pmWrite_('l2-latest.json', JSON.stringify(d));
+  return d;
+}
+function l2Read_(d) {
+  const out = [];
+  const big = (d.list || []).filter(function (c) { return c.aa >= 10000 && c.aa7 != null; }).sort(function (a, b) { return b.aa7 - a.aa7; });
+  if (big.length) {
+    const b = big[0];
+    out.push(b.aa7 > 0 ? 'この7日でアクティブアドレスがいちばん伸びた L2 は ' + b.n + ' です (前の7日より ' + chPct_(b.aa7) + '、1日 ' + chCnt_(b.aa) + ')'
+      : '主な L2 は、この7日はどれもアクティブアドレスが減りました (いちばん減りが小さいのは ' + b.n + ' の ' + chPct_(b.aa7) + ')');
+  }
+  if (d.share && d.share.base != null) out.push('Base は L2 全体のアクティブアドレスの ' + d.share.base + '% を占めています' + (d.share.base >= 50 ? ' (半分以上が Base です)' : ''));
+  const t = d.tot || {};
+  if (t.fee) {
+    out.push('L2 の利用者が払った手数料は、合計で1日 ' + chUsd_(t.fee) + ' (7日平均)' + (t.fee7 != null ? ' で、前の7日より ' + chPct_(t.fee7) : '')
+      + (t.fee7 == null ? '' : t.fee7 >= 20 ? '。使われ方が活発になっています' : t.fee7 <= -20 ? '。使われ方が落ち着いています' : ''));
+  }
+  if (d.eth && d.eth.aa != null && t.aa) out.push('イーサリアム本体のアクティブアドレスは1日 ' + chCnt_(d.eth.aa) + (d.eth.aa7 != null ? ' (前の7日より ' + chPct_(d.eth.aa7) + ')' : '') + '、L2 は合わせて ' + chCnt_(t.aa) + ' です');
+  return out;
+}
+function l2Record_() {
+  const d = l2Data_(false);
+  if (L2_LAST_ERR) throw new Error(L2_LAST_ERR);
+  return d;
+}
+
+// ---------- まとめ・レポート ----------
+/** 毎朝のまとめ「■■ オンチェーン」(ntf_().dChain)。どれも記録が無ければ null */
+function pmChainSection_() {
+  const bn = btcnetCache_(), cm = cmCache_(), l2 = l2Cache_();
+  if (!bn && !cm && !l2) return null;
+  const lines = [], html = [];
+  const sub = function (t) { lines.push('■ ' + t); html.push(pmMailSub_(t)); };
+  const row = function (x) { lines.push('・' + x); html.push(pmMailRow_(esc(x))); };
+  if (bn) {
+    sub('ビットコインのネットワーク (mempool.space)');
+    (bn.read || []).forEach(row);
+    const f = bn.fees || {}, m = bn.mempool || {}, df = bn.diff || {}, h = bn.hash || {};
+    row('手数料 速い ' + (f.fast == null ? '-' : f.fast) + '・安い ' + (f.eco == null ? '-' : f.eco) + ' sat/vB ／ メモリプール ' + chCnt_(m.count) + '件・' + (m.vsizeMB == null ? '-' : m.vsizeMB) + ' MB ／ 次の難易度調整 '
+      + (df.retarget ? chMd_(df.retarget) + ' ごろ ' : '') + chPct_(df.change == null ? null : df.change) + ' ／ ハッシュレート ' + (h.cur == null ? '-' : h.cur) + ' EH/s' + (bn.height ? ' ／ ブロックの高さ ' + bn.height.toLocaleString() : ''));
+    if ((bn.errors || []).length) row('一部取得できませんでした: ' + bn.errors.join('、'));
+  }
+  if (cm && cm.assets) {
+    CM_ASSETS.forEach(function (a) {
+      const x = cm.assets[a] && cm.assets[a].last;
+      if (!x) return;
+      sub('オンチェーン指標 ' + a.toUpperCase() + ' (Coin Metrics・' + Number(x.d.slice(5, 7)) + '/' + Number(x.d.slice(8, 10)) + ' 時点)');
+      ((cm.read || {})[a] || []).slice(0, 4).forEach(row);
+    });
+  }
+  if (l2 && l2.list) {
+    sub('L2 の比較 (growthepie)');
+    (l2.read || []).forEach(row);
+    row('アクティブアドレス (1日・7日平均): ' + l2.list.slice(0, 5).map(function (c) { return c.n + ' ' + chCnt_(c.aa) + ' (' + chPct_(c.aa7) + ')'; }).join(' ／ '));
+  }
+  const note = 'MVRV などの目安は、過去によく見られた傾向で、先のことを当てるものではありません。';
+  lines.push('・' + note);
+  html.push(pmMailRow_(esc(note)));
+  return { text: '■■ オンチェーン (ビットコインのネットワーク・指標・L2)\n' + lines.join('\n') + '\n', html: pmMailHead_('⛓ オンチェーン (ビットコインのネットワーク・指標・L2)') + html.join('') };
+}
+/** AI に渡すレポートの節 (parts chain) */
+function chainReportLines_(from) {
+  const lines = ['## 17. オンチェーン (ビットコインのネットワーク・指標・L2)'];
+  lines.push('ビットコインのネットワークは mempool.space、オンチェーン指標は Coin Metrics (community)、L2 は growthepie。sat/vB = 取引の大きさ1仮想バイトあたりの手数料。EH/s = 1秒に10^18回の計算。MVRV = 時価総額 ÷ 実現時価総額 (実現時価総額 = コインが最後に動いた時の値段で数えた合計)。目安は 1 未満 = 安い・1〜2 = ふつう・3 以上 = 過熱 (過去の傾向)。');
+  const v = function (x) { return x == null ? '-' : x; };
+  const bn = btcnetCache_();
+  lines.push('### ビットコインのネットワーク');
+  if (bn) {
+    if ((bn.read || []).length) lines.push('いまの読み取り: ' + bn.read.join(' ／ '));
+    const hist = btcnetHist_(400), ds = Object.keys(hist).filter(function (x) { return x >= from; }).sort();
+    if (ds.length) lines.push(pmMdTable_(['日付', '手数料 速い (sat/vB)', '手数料 安い (sat/vB)', 'メモリプール (MB)', 'ハッシュレート (EH/s)', '難易度調整の進み具合 (%)'],
+      ds.map(function (x) { const r = hist[x]; return [x, v(r.fast), v(r.eco), v(r.mempoolMB), v(r.hashEH), v(r.diffProg)]; })));
+  } else lines.push('(まだ記録がありません)');
+  const cm = cmCache_();
+  lines.push('### オンチェーン指標 (BTC・ETH)');
+  if (cm && cm.assets) {
+    CM_ASSETS.forEach(function (a) {
+      const x = cm.assets[a];
+      if (!x || !x.s) return;
+      if (((cm.read || {})[a] || []).length) lines.push(a.toUpperCase() + ' の読み取り: ' + cm.read[a].join(' ／ '));
+      let rs = x.s.filter(function (r) { return r[0] >= from; });
+      if (rs.length > 60) rs = rs.filter(function (r, i) { return (rs.length - 1 - i) % 7 === 0; });   // 長い期間は週に1行
+      lines.push(pmMdTable_(['日付 (' + a.toUpperCase() + ')', '時価総額 (10億ドル)', '実現時価総額 (10億ドル)', 'MVRV', 'アクティブアドレス', '取引の数'],
+        rs.map(function (r) { return [r[0], v(r[1]), r[1] != null && r[2] ? chR_(r[1] / r[2], 1) : '-', v(r[2]), v(r[3]), v(r[4])]; })));
+    });
+  } else lines.push('(まだ記録がありません)');
+  const l2 = l2Cache_();
+  lines.push('### L2 の比較 (' + (l2 && l2.date ? l2.date + ' まで' : '-') + '・1日あたりは7日平均・変化は前の7日と比べたもの)');
+  if (l2 && l2.list) {
+    if ((l2.read || []).length) lines.push('いまの読み取り: ' + l2.read.join(' ／ '));
+    lines.push(pmMdTable_(['チェーン', 'アクティブアドレス', '7日の変化 (%)', '取引の数', '手数料 (ドル)', 'TVL (ドル)', 'ステーブルコイン (ドル)'],
+      (l2.eth ? [l2.eth] : []).concat(l2.list).map(function (c) { return [c.n, v(c.aa), v(c.aa7), v(c.tx), v(c.fee), v(c.tvl), v(c.st)]; })));
+  } else lines.push('(まだ記録がありません)');
+  lines.push('');
+  return lines;
+}
+
+// =====================================================================
 //  記録の見張り — それぞれの記録が最後にいつ動いたかを控え、止まっていたら知らせる
 //    HB_<名前> = 最後に成功した時刻 / HBE_<名前> = 最後の失敗 (時刻 + 理由)。成功したら失敗は消す
 // =====================================================================
@@ -5003,6 +5469,9 @@ const HEALTH_JOBS = [
   { k: 'okx',      n: '取引所の先物 (OKX)',               every: '1時間ごと', max: 6 },
   { k: 'cmp2',     n: 'Kalshi との比較 (物価・年内の値段)', every: '1時間ごと', max: 6 },
   { k: 'cot',      n: 'CME の建玉 (CFTC 週報)',            every: '12時間ごと (発表は毎週金曜)', max: 8 * 24 },
+  { k: 'btcnet',   n: 'ビットコインのネットワーク (mempool.space)', every: '1時間ごと', max: 6 },
+  { k: 'cm',       n: 'オンチェーン指標 (Coin Metrics)',    every: '6時間ごと', max: 24 },
+  { k: 'l2',       n: 'L2 の比較 (growthepie)',             every: '6時間ごと', max: 24 },
   { k: 'resolve',  n: '決着の取り込み',                    every: '毎日5時',   max: 30 },
   { k: 'daily',    n: '日ごとの要約',                      every: '毎日5時',   max: 30 },
   { k: 'macrolog', n: 'マクロの日誌 (天気図)',             every: '毎日5時',   max: 30 },
@@ -5026,6 +5495,9 @@ const SIDE_JOBS = [
   { k: 'okx',    fn: okxRecord_,        every: 60 },
   { k: 'cmp2',   fn: cmp2Record_,       every: 60 },    // Kalshi との比較 (FOMC 以外。Kalshi 5回 + Polymarket 3回)
   { k: 'cot',    fn: cotRecord_,        every: 720 },   // CME の建玉 (CFTC の週報。1回に1つ)
+  { k: 'btcnet', fn: btcnetRecord_,     every: 60 },    // ビットコインのネットワーク (mempool.space 5回。手数料の通知)
+  { k: 'cm',     fn: cmRecord_,         every: 360 },   // オンチェーン指標 (Coin Metrics。日ごとの数字なので6時間)
+  { k: 'l2',     fn: l2Record_,         every: 360 },   // L2 の比較 (growthepie。大きいファイル1つ・6時間)
 ];
 const SIDE_SLACK = 60000;   // 1分早くても動かす (トリガーの時刻のずれ)
 const SIDE_SECOND_MS = 60000;   // pmAlert の始まりからこれより短ければ、遅れている取得をもう1つ動かす
@@ -5145,6 +5617,8 @@ const NTF_SPEC = {
   health: [true],
   dHl2: [true],   // 毎朝のまとめ: Hyperliquid の金庫・大口・買い戻し
   okx: [true], liqMin: [100, 10, 5000],   // 取引所の先物 (OKX): 片方の清算 (百万ドル以上)
+  btcfee: [true], feeHi: [50, 5, 1000],   // ビットコインの送金手数料 (速い) がこれ以上 (sat/vB)。12時間に1回
+  dChain: [true],   // 毎朝のまとめ: オンチェーン (ビットコインのネットワーク・指標・L2)
   dOkx: [true], dCg: [true], dCot: [true],   // dCot: 毎朝のまとめに CME の建玉 (CFTC 週報。新しい週報の後の最初の1回だけ)   // 毎朝のまとめ: 取引所の先物 (OKX)・暗号資産の市場全体 (CoinGecko)
   dMacro: [true], dFlow: [true], dOpt: [true], dNews: [true], dFund: [true], dUs: [true], dDeals: [true],   // 毎朝のまとめに入れる欄 (マクロ指標の一覧 / お金の流れ)
 };

@@ -112,7 +112,7 @@ test('取りに行く間隔: 12時間より新しければ取りに行かない 
   clock.tick(12 * H); gas.ctx.cotRecord_();
   assert.equal(st.calls.length, 3, '12時間たったら取り直す');
   // 定期の取得: ほかが動いたばかりで cot だけ11時間前 → 動かない。12時間前 → 動く
-  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2'];
+  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'btcnet', 'cm', 'l2'];
   const put = ago => gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign(Object.fromEntries(others.map(k => [k, clock.now])), { cot: clock.now - ago })));
   put(11 * H);
   assert.equal(gas.ctx.pmSideJobs_(), null);

@@ -12,7 +12,7 @@ const { deribitFetch } = require('./helpers/deribit');
 const M = 60000, H = 60 * M;
 const ok = o => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(o) });
 const MAIL = { MAIL_TO: 'muse@example.com' };
-const SIDE = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot'];
+const SIDE = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2'];
 /** CoinGecko (と、まとめの順番を見るための Deribit) だけ答える世界。ev = 通信と待ち (sleep) の順番 */
 function world(opts) {
   opts = opts || {};

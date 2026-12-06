@@ -13,6 +13,9 @@ const { hl2Fetch } = require('./helpers/hl2');
 const { cgFetch } = require('./helpers/cg');
 const { okxFetch } = require('./helpers/okx');
 const { cotFetch } = require('./helpers/cot');
+const { mempoolFetch } = require('./helpers/mempool');
+const { cmFetch } = require('./helpers/coinmetrics');
+const { l2Fetch: gpFetch } = require('./helpers/l2');
 
 const M = 60000, H = 60 * M;
 const NEWS = Object.values(NEWS_URLS);
@@ -34,10 +37,11 @@ function world(opts) {
   const ok = o => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(o) });
   const deribit = deribitFetch(clock), news = newsFetch(clock), us = usFetch(clock, { auctions: [] }), l2 = llama2Fetch(clock), h2 = hl2Fetch(clock);
   const cg = cgFetch(clock), okx = okxFetch(clock, { liq: {} }), cot = cotFetch(clock);
+  const mp = mempoolFetch(clock), cmf = cmFetch(clock), gp = gpFetch(clock);   // オンチェーン (手数料は低いので通知は出さない)
   const fetch = (url, params) => {
     if (/deribit/.test(url) && st.optDown) throw new Error('Deribit 503');
     if (/deribit/.test(url) && st.optSlow) clock.tick(st.optSlow);   // 時間のかかる取得
-    const dr = deribit(url) || news(url, params) || us(url) || l2(url) || h2(url, params) || cg(url, params) || okx(url, params) || cot(url); if (dr) return dr;
+    const dr = deribit(url) || news(url, params) || us(url) || l2(url) || h2(url, params) || cg(url, params) || okx(url, params) || cot(url) || mp(url) || cmf(url) || gp(url, params); if (dr) return dr;
     if (/gamma-api\.polymarket\.com\/markets/.test(url)) {
       if (st.gammaDown) throw new Error('Gamma 503');
       return ok(Number(new URL(url).searchParams.get('offset')) === 0 ? [{ id: '1', question: 'Q', outcomes: '["Yes","No"]', outcomePrices: '["0.5","0.5"]', volume24hr: 1, closed: false, events: [{ id: 'e', title: 'E', slug: 'e' }] }] : []);
@@ -90,7 +94,7 @@ test('pmRecord: Polymarket・マクロ・Kalshi・Hyperliquid だけ。Deribit�
   assert.equal(gas.ctx.PM_RUN_T0, 0);
 });
 
-test('順番: pmAlert のたびに1つずつ opt → news → us → llama2 → hl2 → cg → okx → (cmp2 → cot)。1時間たつまでは何もしない。60分 (1分早くても) で次の回', () => {
+test('順番: pmAlert のたびに1つずつ opt → news → us → llama2 → hl2 → cg → okx → (cmp2 → cot → btcnet → cm → l2)。1時間たつまでは何もしない。60分 (1分早くても) で次の回', () => {
   const { gas, clock, alert } = world();
   const runs = [];
   for (let i = 0; i < 7; i++) { runs.push(alert()); clock.tick(10 * M); }
@@ -104,20 +108,24 @@ test('順番: pmAlert のたびに1つずつ opt → news → us → llama2 → 
   clock.tick(10 * M);
   assert.deepEqual(alert(), ['news', 'cot'], 'cot (12時間ごと) も初めてなので先、2つ目に news (70分)');
   clock.tick(10 * M);
-  assert.deepEqual(alert(), ['us'], 'llama2 はまだ60分なので2つ目にしない');
+  assert.deepEqual(alert(), ['us', 'btcnet'], 'まだ一度も動いていない btcnet (オンチェーン) が先、2つ目に us (70分)');
   clock.tick(8 * M);
-  assert.deepEqual(alert(), ['llama2'], '68分');
+  assert.deepEqual(alert(), ['cm'], 'cm も初めてなので先。llama2 は68分 (まだ10分遅れていない) なので2つ目にしない');
   clock.tick(M);
-  assert.deepEqual(alert(), ['hl2'], '59分でも動かす (トリガーのずれ)');
+  assert.deepEqual(alert(), ['llama2', 'l2'], 'l2 も初めて。2つ目に llama2 (69分 = 1分早くても10分遅れ)');
   clock.tick(M);
-  assert.deepEqual(alert(), [], 'cg はまだ 50分。cot は12時間たつまで動かない');
+  assert.deepEqual(alert(), ['hl2'], '60分');
+  clock.tick(9 * M);
+  assert.deepEqual(alert(), ['cg'], '59分でも動かす (トリガーのずれ)');
+  clock.tick(M);
+  assert.deepEqual(alert(), [], 'okx はまだ 50分。cot は12時間・cm と l2 は6時間たつまで動かない');
   assert.equal(gas.ctx.PM_RUN_T0, 0, '終わったら目安を 0 に戻す');
 });
 
 test('順番: 1つ目が60秒未満で終わったら、予定より10分以上遅れているものをもう1つ。遅い回・遅れていないもの・まだ一度も動いていないものは2つ目にしない', () => {
   const { gas, clock, st, alert } = world({ setup: false });
   const now = clock.now;
-  const put = o => gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign({ opt: now, news: now, us: now, llama2: now, hl2: now, cg: now, okx: now, cmp2: now, cot: now }, o)));
+  const put = o => gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign({ opt: now, news: now, us: now, llama2: now, hl2: now, cg: now, okx: now, cmp2: now, cot: now, btcnet: now, cm: now, l2: now }, o)));
   put({ opt: now - 80 * M, news: now - 75 * M, us: now - 65 * M });
   assert.deepEqual(alert(), ['opt', 'news'], 'news は15分遅れ → 2つ目に動かす');
   put({ opt: now - 80 * M, news: now - 65 * M });
@@ -135,7 +143,7 @@ test('順番: 1つ目が60秒未満で終わったら、予定より10分以上�
   assert.equal(gas.ctx.pmSideJobs_(), 'news', 'pmSideJobs_ 自体はいつも1つ');
 });
 
-test('順番: 1時間ごとの8つの取得 (cg・cmp2 も) と12時間ごとの cot を10分おきの pmAlert で回しても、どれも70分以内に動く (12時間)', () => {
+test('順番: 1時間ごとの8つの取得 (cg・cmp2 も) と12時間ごとの cot を10分おきの pmAlert で回しても、どれも70分以内に動く (12時間)。オンチェーンの btcnet (1時間ごと) は80分以内、cm・l2 は6時間ごと', () => {
   const { gas, clock, alert } = world();
   const seen = {}, gaps = {};
   for (let i = 0; i < 6 * 12; i++) {
@@ -147,14 +155,17 @@ test('順番: 1時間ごとの8つの取得 (cg・cmp2 も) と12時間ごとの
     assert.ok(Math.max(...gaps[k]) <= 70, k + ': ' + gaps[k].join(','));
   }
   assert.ok(seen.cot && !gaps.cot, 'cot は12時間で1回だけ (12時間ごと)');
+  assert.ok(gaps.btcnet.length >= 8 && Math.max(...gaps.btcnet) <= 80, 'btcnet: ' + gaps.btcnet.join(','));
+  assert.deepEqual(gaps.cm, [360], 'cm は6時間ごと');
+  assert.deepEqual(gaps.l2, [360], 'l2 は6時間ごと');
   const h = health(gas);
-  assert.deepEqual(['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot'].map(k => h[k].st), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
+  assert.deepEqual(['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2'].map(k => h[k].st), Array(12).fill('ok'));
 });
 
 test('順番: 一番長く待っているものから。1回に1つだけ。時間になったものが無ければ null', () => {
   const { gas, clock } = world({ setup: false });
   const now = clock.now;
-  gas.props.setProperty('SIDE_LAST', JSON.stringify({ opt: now - 2 * H, news: now - 3 * H, us: now - 90 * M, llama2: now - 30 * M, hl2: now - 20 * M, cg: now - 30 * M, okx: now - 10 * M, cmp2: now - 20 * M, cot: now - 11 * H, old: 1 }));
+  gas.props.setProperty('SIDE_LAST', JSON.stringify({ opt: now - 2 * H, news: now - 3 * H, us: now - 90 * M, llama2: now - 30 * M, hl2: now - 20 * M, cg: now - 30 * M, okx: now - 10 * M, cmp2: now - 20 * M, cot: now - 11 * H, btcnet: now - 30 * M, cm: now - 5 * H, l2: now - 5 * H, old: 1 }));
   const got = [];
   for (let i = 0; i < 4; i++) got.push(gas.ctx.pmSideJobs_());
   assert.deepEqual(got, ['news', 'opt', 'us', null]);

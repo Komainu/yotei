@@ -561,6 +561,15 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 .cmp-topics{margin:0 0 8px}
 .cmp-vol{display:block; color:var(--dim); font-size:11px}
 .ct-ext{display:inline-block; margin-top:3px; font-size:11px; padding:1px 6px; border-radius:8px; background:var(--chip, rgba(127,127,127,.12))}
+/* ---- オンチェーン (⛓ タブ) ---- */
+.ch-prog{position:relative; height:8px; border-radius:4px; background:var(--card2); margin:8px 0 3px; overflow:hidden}
+.ch-prog i{position:absolute; left:0; top:0; bottom:0; background:var(--accent); border-radius:4px}
+.ch-zone-l{display:flex; justify-content:space-between; font-size:10.5px; color:var(--dim)}
+.ch-read h4{margin:10px 0 2px; font-size:12.5px; color:var(--muted)}
+.ch-read h4:first-of-type{margin-top:4px}
+.l2-tbl tr.l2-eth td{background:var(--card2)}
+.l2-tbl tbody tr{cursor:default}
+@media (max-width:420px){ .l2-tbl th:nth-child(n+6), .l2-tbl td:nth-child(n+6){display:none} }
 </style>
 </head>
 <body>
@@ -578,6 +587,7 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
       <button data-tab="btc">🌐 マクロ</button>
       <button data-tab="hl">🟢 Hyperliquid</button>
       <button data-tab="opt">🎯 オプション</button>
+      <button data-tab="chain">⛓ オンチェーン</button>
       <button data-tab="flow">💧 お金の流れ</button>
       <button data-tab="gloss">📖 用語集</button>
       <button data-tab="settings">⚙️ 設定</button>
@@ -757,6 +767,34 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
   <p class="hint">ソース: Deribit の公開データ (世界最大の暗号資産オプション取引所)。サーバーが1時間ごとに取り直し、日ごとの値を記録しています。読み取りは一般的な目安で、売買の判断ではありません。</p>
 </section>
 
+<!-- ============ オンチェーン (mempool.space・Coin Metrics・growthepie) ============ -->
+<section class="tab" id="tab-chain">
+  <div class="toolbar">
+    <span class="hint" style="margin:0">ブロックチェーンの記録から、ネットワークの混み具合や使われ方を読みます (ビットコインのネットワーク・オンチェーン指標・イーサリアムの L2)。</span>
+    <span id="chInfo" class="pm-info" style="margin-left:auto"></span>
+    <button class="btn small" data-ai-report="1">🤖 記録</button>
+    <button class="btn small" id="chReload" title="最新にする">↻</button>
+  </div>
+  <div class="mc-cal" id="chRead"></div>
+  <div class="mc-cal" id="bnBox">
+    <div class="hl-bar"><b>🟧 ビットコインのネットワーク <button class="gq" data-term="mempool" aria-label="解説">?</button></b><span id="bnInfo" class="pm-info" style="margin-left:auto"></span></div>
+    <div id="bnSum"></div>
+    <div id="bnCharts"></div>
+  </div>
+  <div class="mc-cal" id="cmBox">
+    <div class="hl-bar"><b>📏 オンチェーン指標 <button class="gq" data-term="mvrv" aria-label="解説">?</button></b><span id="cmSw" class="hl-coins" style="margin:0"></span><span id="cmInfo" class="pm-info" style="margin-left:auto"></span></div>
+    <div id="cmSum"></div>
+    <div id="cmCharts"></div>
+  </div>
+  <div class="mc-cal" id="l2Box">
+    <div class="hl-bar"><b>🧩 L2 の比較 <button class="gq" data-term="l2" aria-label="解説">?</button></b><span id="l2Info" class="pm-info" style="margin-left:auto"></span></div>
+    <div id="l2Sort" class="hl-coins"></div>
+    <div id="l2Tbl"></div>
+    <div id="l2Charts"></div>
+  </div>
+  <p class="hint">ソース: mempool.space (ビットコインのネットワーク)・Coin Metrics の無料公開データ (オンチェーン指標)・growthepie (L2)。サーバーが定期的に取り直しています (手数料などは1時間ごと、指標と L2 は6時間ごと)。読み取りは過去の傾向にもとづく目安で、売買の判断ではありません。</p>
+</section>
+
 <!-- ============ お金の流れ (DefiLlama) ============ -->
 <section class="tab" id="tab-flow">
   <div class="toolbar">
@@ -896,6 +934,10 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
         <div class="ntf-r">片方の清算が <input type="number" data-ntf="liqMin" step="10"> 百万ドル以上 (100 なら 1億ドル。BTC・ETH・SOL・HYPE の、OKX が出している直近の清算で数えます。同じ銘柄・同じ向きは6時間に1回)</div>
       </div>
       <div class="ntf-g">
+        <label class="check ntf-t"><input type="checkbox" data-ntf="btcfee" style="width:auto">🟧 ビットコインの送金手数料</label>
+        <div class="ntf-r">「速い」の手数料が <input type="number" data-ntf="feeHi" step="5"> sat/vB 以上 になった (1時間ごとに確かめます。12時間に1回まで。ふだんは 1〜20 くらい)</div>
+      </div>
+      <div class="ntf-g">
         <label class="check ntf-t"><input type="checkbox" data-ntf="health" style="width:auto">⚠ 記録が止まった時</label>
       </div>
       <div class="ntf-g">
@@ -908,6 +950,7 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
         <label class="check"><input type="checkbox" data-ntf="dUs" style="width:auto">🏛 米国のお金の流れ (財務省口座・リバースレポ・正味の流動性・SOFR・国債の入札)</label>
         <label class="check"><input type="checkbox" data-ntf="dOkx" style="width:auto">🏦 取引所の先物 (OKX のロング・ショート比率・清算・成行の買いと売り)</label>
         <label class="check"><input type="checkbox" data-ntf="dCot" style="width:auto">🏛 CME の建玉 (CFTC 週報。新しい週報が出た後の最初の朝だけ)</label>
+        <label class="check"><input type="checkbox" data-ntf="dChain" style="width:auto">⛓ オンチェーン (ビットコインの手数料・難易度調整・ハッシュレート・MVRV・L2 の比較)</label>
         <label class="check"><input type="checkbox" data-ntf="dCg" style="width:auto">🧭 暗号資産の市場全体 (BTC・ステーブルコインの占める割合・分野ごとの値動き・注目の銘柄)</label>
         <label class="check"><input type="checkbox" data-ntf="dOpt" style="width:auto">🎯 オプション市場 (予想変動率・プット/コール比率・スキュー・建玉の大きい満期)</label>
         <label class="check"><input type="checkbox" data-ntf="dFlow" style="width:auto">💧 お金の流れ (チェーンの預かり資産・ステーブルコインの増減・先物 DEX・エアドロップ候補)</label>
@@ -1031,6 +1074,7 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
       <label class="check"><input type="checkbox" value="cg" checked style="width:auto">🧭 暗号資産の市場全体 (ドミナンスの推移・分野ごとの値動き)</label>
       <label class="check"><input type="checkbox" value="okx" checked style="width:auto">🏦 取引所の先物 (OKX のロング・ショート比率・清算)</label>
       <label class="check"><input type="checkbox" value="cot" checked style="width:auto">🏛 CME のビットコイン・イーサ先物の建玉 (CFTC 週報)</label>
+      <label class="check"><input type="checkbox" value="chain" checked style="width:auto">⛓ オンチェーン (ビットコインのネットワーク・MVRV などの指標・L2 の比較)</label>
     </div>
     <div class="pm-actions"><button class="btn primary" id="repMake">まとめる</button></div>
     <div id="repOut"></div>
@@ -1058,9 +1102,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.15";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.16";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.15";
+const MIN_GAS_VERSION = "2026.12.16";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -2547,6 +2591,183 @@ $("#tab-opt").addEventListener("click", ev=>{
   const tr = ev.target.closest("tr[data-opexp]"); if(tr){ OP.exp = tr.dataset.opexp; renderOptExps(); }
 });
 
+/* ================= オンチェーン (mempool.space・Coin Metrics・growthepie) ================= */
+/* 数字と読み取りの文はサーバー (btcnetData_ / cmData_ / l2Data_) が作る。チェーンの名前などは外から来る文字なので必ず esc */
+const BN = { data: null, hist: {}, feeHi: 50, loading: false, error: "" };
+const CM = { data: null, loading: false, cur: "btc", error: "" };
+const L2 = { data: null, loading: false, sort: "aa", error: "" };
+const CM_ASSET_JA = { btc: "ビットコイン", eth: "イーサ" };
+const CM_ZONE = { low: ["平均の買値より安い", "g"], mid: ["ふつう", "y"], high: ["やや高め", "y"], hot: ["過熱", "r"] };
+const L2_SORTS = [["aa", "アクティブアドレス"], ["tx", "取引の数"], ["fee", "手数料"], ["aa7", "7日の変化"]];
+const chPct = x => x == null || isNaN(x) ? "-" : (x >= 0 ? "+" : "−") + Math.abs(x) + "%";
+const chCls = (x, t) => x == null ? "" : x >= (t || 0.05) ? "up" : x <= -(t || 0.05) ? "down" : "";
+function chCnt(x){ if(x == null || isNaN(x)) return "-"; const a = Math.abs(x); return a >= 1e8 ? (Math.round(x/1e6)/100) + "億" : a >= 1e4 ? (Math.round(x/1e3)/10) + "万" : Math.round(x).toLocaleString("en-US"); }
+const chMd = t => { const d = new Date(Number(t) + 9*3600000); return isNaN(d) ? "" : `${d.getUTCMonth()+1}/${d.getUTCDate()}`; };
+const chAt = t => t ? new Date(t).toLocaleString("ja-JP", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" }) : "";
+const chFeeLv = f => f == null ? "" : f <= 3 ? "とても空いている" : f <= 10 ? "空いている" : f <= 30 ? "ふつう" : f <= 80 ? "混んでいる" : "とても混んでいる";
+const chNoGas = `<div class="empty">設定でサーバー (Apps Script) の URL を入れると表示されます。</div>`;
+const chSkel = n => Array.from({length:n}, ()=>`<div class="pm-skel"></div>`).join("");
+/** 3つの元に共通: サーバーに問い合わせる (合言葉が違えば投げる) */
+async function chFetch(action, force){
+  const r = await fetch(gasGetUrl("action=" + action + (force === true ? "&force=1" : "") + "&t=" + Date.now()), { redirect:"follow" });
+  const d = await r.json();
+  if(d && d.needKey) throw new Error(d.error || "合言葉が違います");
+  return d;
+}
+/** 3つの元に共通の読み込み (端末の控え → サーバー)。o = BN/CM/L2、box = 中身の場所、take(d) = 応答から中身を取り出す (無ければ null) */
+async function chLoad(o, force, opt){
+  if(o.loading) return;
+  if(!state.settings.gasUrl){ $(opt.box).innerHTML = chNoGas; renderChRead(); return; }
+  const cache = pmLS.get(opt.key, null);
+  if(cache && !o.data){ opt.restore(cache); opt.render(); }
+  if(!o.data) $(opt.box).innerHTML = chSkel(2);
+  o.loading = true; $(opt.info).innerHTML = `<span class="spin"></span> 更新中…`;
+  try{
+    const d = await chFetch(opt.action, force);
+    if(!d || !opt.take(d)) throw new Error((d && d.error) || "サーバーが古い版です (自動公開を待ってください)");
+    o.error = d.error || "";
+    pmLS.set(opt.key, opt.save(d));
+    opt.restore(opt.save(d));
+    opt.render();
+  }catch(err){
+    o.error = err.message;
+    if(!o.data) $(opt.box).innerHTML = `<div class="empty">取得できませんでした: ${esc(err.message)}</div>`;
+    else $(opt.info).textContent = "最新の取得に失敗しました。前回の内容を表示しています";
+  }finally{ o.loading = false; renderChRead(); }
+}
+function loadBtcnet(force){
+  return chLoad(BN, force, { action: "btcnet", key: "bn_cache_v1", box: "#bnSum", info: "#bnInfo", take: d=>d.btcnet,
+    save: d=>({ btcnet: d.btcnet, hist: d.hist || {}, feeHi: d.feeHi }), restore: c=>{ BN.data = c.btcnet; BN.hist = c.hist || {}; if(c.feeHi) BN.feeHi = c.feeHi; }, render: ()=>renderBtcnet() });
+}
+function loadCm(force){
+  return chLoad(CM, force, { action: "cm", key: "cm_cache_v1", box: "#cmSum", info: "#cmInfo", take: d=>d.cm && d.cm.assets,
+    save: d=>d.cm, restore: c=>{ CM.data = c; }, render: ()=>renderCm() });
+}
+function loadL2(force){
+  return chLoad(L2, force, { action: "l2", key: "l2_cache_v1", box: "#l2Tbl", info: "#l2Info", take: d=>d.l2 && d.l2.list,
+    save: d=>d.l2, restore: c=>{ L2.data = c; }, render: ()=>renderL2() });
+}
+/** いちばん上の「🔎 いまの読み取り」(3つの元をまとめて) */
+function renderChRead(){
+  const box = $("#chRead"); if(!box) return;
+  const sec = (t, list) => list && list.length ? `<h4>${t}</h4><ul class="op-read">${list.map(x=>`<li>${linkTerms(esc(x))}</li>`).join("")}</ul>` : "";
+  const cmR = CM.data && CM.data.read || {};
+  const html = sec("🟧 ビットコインのネットワーク", BN.data && BN.data.read)
+    + sec("📏 オンチェーン指標 (ビットコイン)", (cmR.btc || []).slice(0, 3)) + sec("📏 オンチェーン指標 (イーサ)", (cmR.eth || []).slice(0, 3))
+    + sec("🧩 L2 の比較", L2.data && L2.data.read);
+  const busy = BN.loading || CM.loading || L2.loading;
+  box.innerHTML = `<div class="mc-w-h" style="margin-top:0">🔎 いまの読み取り</div><div class="ch-read">`
+    + (html || `<div class="hint">${!state.settings.gasUrl ? "設定でサーバー (Apps Script) の URL を入れると表示されます" : busy ? "読み込み中です…" : "読み取れる材料がありません"}</div>`)
+    + `</div><div class="hint">過去によく見られた傾向にもとづく目安です。先のことを当てるものではありません。</div>`;
+  const errs = [BN, CM, L2].filter(o=>o.error).length;
+  $("#chInfo").textContent = busy ? "" : errs ? `一部取得できず (${errs}つ)` : "";
+}
+function renderBtcnet(){
+  const d = BN.data; if(!d) return;
+  const card = (k, n, t, v, sub) => `<div class="mc-card" data-bn="${k}"><div class="mc-h"><span>${esc(n)}</span>${t ? termBtn(t) : ""}</div><div class="mc-v">${v}</div><div class="mc-sub">${sub}</div></div>`;
+  const f = d.fees, m = d.mempool, df = d.diff, h = d.hash;
+  $("#bnSum").innerHTML = `<div class="hl-sum">`
+    + card("fee", "送金手数料", "satvb", f ? `速い ${esc(String(f.fast))} <small>sat/vB</small>` : "-",
+        f ? `安い ${esc(String(f.eco ?? "-"))} ・ 1時間 ${esc(String(f.hour ?? "-"))} sat/vB<br>${esc(chFeeLv(f.fast))}` + (f.fast >= BN.feeHi ? `<br><span class="ct-ext">⚠ 通知の基準 (${esc(String(BN.feeHi))}) 以上</span>` : "") : "取得できませんでした")
+    + card("mempool", "未処理の取引 (メモリプール)", "mempool", m ? `${esc(chCnt(m.count))}件` : "-",
+        m ? `${esc(String(m.vsizeMB))} MB (ブロックおよそ ${Math.max(1, Math.round(m.vsizeMB))}個分)<br>待っている手数料の合計 ${esc(String(m.feesBtc))} BTC` : "取得できませんでした")
+    + card("diff", "次の難易度調整", "difficulty", df ? `${esc(chPct(df.change))} <small>の見込み</small>` : "-",
+        df ? `<div class="ch-prog" title="今回の期間の進み具合"><i style="width:${Math.max(0, Math.min(100, Number(df.progress) || 0)).toFixed(0)}%"></i></div>${esc(String(df.progress))}% 進んだ ・ あと ${esc(chCnt(df.remainingBlocks))} ブロック<br>${df.retarget ? esc(chMd(df.retarget)) + " ごろ" : ""}${df.prev != null ? ` ・ 前回 ${esc(chPct(df.prev))}` : ""}` : "取得できませんでした")
+    + card("hash", "ハッシュレート", "hashrate", h ? `${esc(String(h.cur))} <small>EH/s</small>` : "-",
+        h ? `7日平均の変化: 30日前より ${esc(chPct(h.d30))} ・ 前の週より ${esc(chPct(h.d7))}` : "取得できませんでした")
+    + `</div>`;
+  const hs = ((h && h.s) || []).map(r=>[r[0] + "T00", r[1]]);
+  const days = Object.keys(BN.hist || {}).sort().filter(k=>BN.hist[k] && BN.hist[k].fast != null);
+  $("#bnCharts").innerHTML = `<div class="hl-charts">
+      <div class="hl-chart" data-bnchart="hash"><div class="t"><span>⛏ ハッシュレート (1日ごと・EH/s) ${termBtn("hashrate")}</span><b>${h ? esc(String(h.cur)) : "-"}</b></div>${hs.length >= 2 ? hlLine(hs, {}) : `<div class="hint">ハッシュレートを取得できませんでした</div>`}</div>
+      <div class="hl-chart" data-bnchart="fee"><div class="t"><span>📼 送金手数料「速い」(記録・sat/vB) ${termBtn("satvb")}</span><b>${f ? esc(String(f.fast)) : "-"}</b></div>${days.length >= 2 ? hlLine(days.map(k=>[k + "T00", BN.hist[k].fast]), { second: days.map(k=>[k + "T00", BN.hist[k].eco]) }) : `<div class="hint">記録が2日分以上たまると描きます</div>`}</div>
+    </div>${days.length >= 2 ? `<div class="hint">点線は「安い」の手数料です。</div>` : ""}`;
+  $("#bnInfo").textContent = chAt(d.at) + " 時点" + (d.height ? ` ・ ブロック ${Number(d.height).toLocaleString("en-US")}` : "") + ((d.errors || []).length ? ` ・ 一部取得できず (${d.errors.join("、")})` : "");
+}
+function renderCm(){
+  const c = CM.data; if(!c || !c.assets) return;
+  if(!c.assets[CM.cur]) CM.cur = Object.keys(c.assets)[0] || "btc";
+  const a = CM.cur, A = c.assets[a] || {}, o = A.last;
+  $("#cmSw").innerHTML = ["btc", "eth"].filter(k=>c.assets[k]).map(k=>`<button class="chip ${k === a ? "active" : ""}" data-cmasset="${k}">${k === "btc" ? "₿ ビットコイン" : "Ξ イーサ"}</button>`).join("");
+  if(!o){ $("#cmSum").innerHTML = `<div class="empty">数字がまだありません</div>`; $("#cmCharts").innerHTML = ""; return; }
+  const z = CM_ZONE[o.zone] || ["-", ""];
+  const pos = o.mvrv == null ? 0 : Math.max(0, Math.min(100, o.mvrv / 4 * 100));
+  const card = (k, n, t, v, sub) => `<div class="mc-card" data-cm="${k}"><div class="mc-h"><span>${esc(n)}</span>${t ? termBtn(t) : ""}</div><div class="mc-v">${v}</div><div class="mc-sub">${sub}</div></div>`;
+  const zoneTxt = { low: "平均すると、持っている人の買値より値段が安い状態です。歴史的には底に近いことが多かった水準ですが、さらに下がることもあります。",
+    mid: "ふつうの水準です。", high: "持っている人の多くに利益が出ている状態です。", hot: "歴史的には天井に近いことが多かった水準です。" }[o.zone] || "";
+  $("#cmSum").innerHTML = `<div class="hl-sum">`
+    + card("mvrv", "MVRV", "mvrv", `${o.mvrv == null ? "-" : esc(o.mvrv.toFixed(2))} <span class="op-sig">${MC_SIG[z[1]] || ""}</span> <small>${esc(z[0])}</small>`,
+        `<div class="op-range ch-zone" title="0〜4 の中での位置"><i style="left:${pos.toFixed(0)}%"></i></div><div class="ch-zone-l"><span>0</span><span>1 安い</span><span>2</span><span>3 過熱</span><span>4</span></div>${esc(zoneTxt)}${o.mvrvLo != null ? `<br>この1年: ${esc(o.mvrvLo.toFixed(2))} 〜 ${esc(o.mvrvHi.toFixed(2))}` : ""}`)
+    + card("real", "実現時価総額", "realcap", esc(flUsd(o.real == null ? null : o.real * 1e9)),
+        `30日で <span class="${chCls(o.real30, 2)}">${esc(chPct(o.real30))}</span><br>${o.real30 == null ? "" : o.real30 >= 2 ? "新しいお金が入ってきています" : o.real30 <= -2 ? "お金が出ていっています" : "お金の出入りはほぼ横ばい"}`)
+    + card("aa", "アクティブアドレス", "activeaddr", `${esc(chCnt(o.aa7))} <small>(7日平均)</small>`, `30日前より <span class="${chCls(o.aa30, 10)}">${esc(chPct(o.aa30))}</span><br>1日に使われたアドレスの数`)
+    + card("tx", "取引の数", "", `${esc(chCnt(o.tx7))}<small>件 (7日平均)</small>`, `30日前より <span class="${chCls(o.tx30, 10)}">${esc(chPct(o.tx30))}</span>${o.fee != null ? `<br>手数料の合計 1日 ${esc(o.fee.toLocaleString("en-US"))} ${esc(a.toUpperCase())}` : ""}`)
+    + `</div><div class="hint">MVRV の目安: 1 未満 = 平均の買値より安い (歴史的には底に近いことが多い)・1〜2 = ふつう・3 以上 = 過熱 (歴史的には天井に近いことが多い)。過去の傾向で、先のことは分かりません。</div>`;
+  const s = (A.s || []).slice(-365);
+  const mv = s.filter(r=>r[2] != null).map(r=>[r[0] + "T00", r[2]]), rc = s.filter(r=>r[1] != null && r[2]).map(r=>[r[0] + "T00", Math.round(r[1] / r[2])]);
+  $("#cmCharts").innerHTML = `<div class="hl-charts">
+      <div class="hl-chart" data-cmchart="mvrv"><div class="t"><span>MVRV (約1年・1日ごと) ${termBtn("mvrv")}</span><b>${o.mvrv == null ? "-" : esc(o.mvrv.toFixed(2))}</b></div>${mv.length >= 2 ? hlLine(mv, {}) : `<div class="hint">データがありません</div>`}</div>
+      <div class="hl-chart" data-cmchart="real"><div class="t"><span>実現時価総額 (10億ドル) ${termBtn("realcap")}</span><b>${esc(flUsd(o.real == null ? null : o.real * 1e9))}</b></div>${rc.length >= 2 ? hlLine(rc, {}) : `<div class="hint">データがありません</div>`}</div>
+    </div>`;
+  $("#cmInfo").textContent = `${o.d.slice(5).replace("-", "/")} までの日ごとの数字 ・ ${chAt(c.at)} に確認` + ((c.errors || []).length ? " ・ 一部取得できず" : "");
+}
+function renderL2(){
+  const d = L2.data; if(!d || !d.list) return;
+  $("#l2Sort").innerHTML = `<span class="hint" style="margin:0">並べ替え:</span>` + L2_SORTS.map(([k, n])=>`<button class="chip ${k === L2.sort ? "active" : ""}" data-l2sort="${k}">${esc(n)}</button>`).join("");
+  const key = L2.sort, val = c => c[key] == null ? -Infinity : c[key];
+  const rows = d.list.slice().sort((a, b)=>val(b) - val(a));
+  const pc = (x, t) => `<small class="${chCls(x, t)}">${esc(chPct(x))}</small>`;
+  const tr = (c, eth) => `<tr data-l2="${esc(c.k)}" class="${eth ? "l2-eth" : ""}"><td><b>${esc(c.n)}</b></td><td>${esc(chCnt(c.aa))}</td><td class="${chCls(c.aa7, 5)}">${esc(chPct(c.aa7))}</td>`
+    + `<td>${esc(chCnt(c.tx))}</td><td>${esc(flUsd(c.fee))} ${pc(c.fee7, 5)}</td><td>${esc(flUsd(c.tvl))}</td><td>${esc(flUsd(c.st))}</td></tr>`;
+  const t = d.tot || {};
+  $("#l2Tbl").innerHTML = `<div class="hl-wrap"><table class="hl-tbl l2-tbl"><thead><tr><th>チェーン</th><th>アクティブアドレス</th><th>7日の変化</th><th>取引の数</th><th>手数料 (1日)</th><th>TVL</th><th>ステーブルコイン</th></tr></thead><tbody>`
+    + (d.eth ? tr(d.eth, true) : "") + rows.map(c=>tr(c, false)).join("")
+    + `</tbody></table></div><div class="hint">1日あたりの数は直近7日の平均、7日の変化はその前の7日の平均と比べたものです。TVL とステーブルコインは最後の日の残高。L2 全体 (${esc(String(t.n || "-"))}個): アクティブアドレス 1日 ${esc(chCnt(t.aa))} (${esc(chPct(t.aa7))})・手数料 1日 ${esc(flUsd(t.fee))} (${esc(chPct(t.fee7))})${d.share && d.share.base != null ? `・Base の割合 ${esc(String(d.share.base))}%` : ""}。上の行 (色つき) はイーサリアム本体です。</div>`;
+  const S = d.s || {}, NAME = { base: "Base", arbitrum: "Arbitrum One", optimism: "OP Mainnet" };
+  $("#l2Charts").innerHTML = `<div class="mc-w-h">📈 アクティブアドレスの推移 (90日・1日ごと)</div><div class="hl-charts">`
+    + ["base", "arbitrum", "optimism"].filter(k=>(S[k] || []).length).map(k=>{ const s = S[k], last = s[s.length-1];
+      return `<div class="hl-chart" data-l2chart="${k}"><div class="t"><span>${esc(NAME[k])}</span><b>${esc(chCnt(last && last[1]))}</b></div>${s.length >= 2 ? hlLine(s.map(r=>[r[0] + "T00", r[1]]), {}) : `<div class="hint">データがありません</div>`}</div>`; }).join("")
+    + `</div>`;
+  $("#l2Info").textContent = `${d.date ? d.date.slice(5).replace("-", "/") + " までの数字 ・ " : ""}${chAt(d.at)} に確認` + ((d.errors || []).length ? " ・ 一部取得できず" : "");
+}
+$("#tab-chain").addEventListener("click", ev=>{
+  if(ev.target.closest("[data-term]")) return;
+  const a = ev.target.closest("[data-cmasset]"); if(a){ CM.cur = a.dataset.cmasset; renderCm(); return; }
+  const s = ev.target.closest("[data-l2sort]"); if(s){ L2.sort = s.dataset.l2sort; renderL2(); return; }
+  if(ev.target.id === "chReload"){ loadBtcnet(true); loadCm(true); loadL2(true); }
+});
+/** ホームの「⛓ オンチェーン」のカードの中身 */
+function chTopBody(gas){
+  const f = BN.data && BN.data.fees, df = BN.data && BN.data.diff, o = CM.data && CM.data.assets && CM.data.assets.btc && CM.data.assets.btc.last;
+  if(!f && !df && !o) return !gas ? hmNoGas : (BN.tried && CM.tried && L2.tried) ? hmFail : hmWait;
+  const z = o ? CM_ZONE[o.zone] || ["-", ""] : null;
+  const best = ((L2.data && L2.data.list) || []).filter(c=>c.aa >= 10000 && c.aa7 != null).sort((a, b)=>b.aa7 - a.aa7)[0];
+  return `<div class="hm-kpis"><div><small>BTC の送金手数料</small><b>${f ? esc(String(f.fast)) + " sat/vB" : "-"}</b><span>${f ? esc(chFeeLv(f.fast)) : "-"}</span></div>`
+    + `<div><small>BTC の MVRV</small><b>${o && o.mvrv != null ? esc(o.mvrv.toFixed(2)) + " " + (MC_SIG[z[1]] || "") : "-"}</b><span>${z ? esc(z[0]) : "-"}</span></div>`
+    + `<div><small>次の難易度調整</small><b>${df ? esc(chPct(df.change)) : "-"}</b><span>${df && df.retarget ? esc(chMd(df.retarget)) + " ごろ" : "-"}</span></div></div>`
+    + (best ? `<div class="hm-row"><div class="hm-row-main"><b>いちばん伸びた L2: ${esc(best.n)}</b><small>アクティブアドレス 1日 ${esc(chCnt(best.aa))}</small></div><span class="hm-num ${best.aa7 >= 0 ? "up" : "down"}">${esc(chPct(best.aa7))}</span></div>` : "");
+}
+/** 今日の注目: 手数料が基準以上・MVRV が 1 を下回った / 3 を上回った (7日以内)・2日以内の難易度調整 ±5%・ハッシュレートの1週間 −10%・L2 の7日 +30% */
+function chSignals(add){
+  const now = Date.now();
+  const d = BN.data;
+  if(d && d.fees && d.fees.fast != null && d.fees.fast >= BN.feeHi && !(d.errors || []).includes("送金手数料"))
+    add("btcfee", "btc", hiScale(d.fees.fast, BN.feeHi), "🟧", "ビットコインの送金手数料が高くなっています", `速い ${d.fees.fast} sat/vB (基準 ${BN.feeHi}) ・ ${chFeeLv(d.fees.fast)}`, "chain");
+  const df = d && d.diff;
+  if(df && df.change != null && Math.abs(df.change) >= 5 && df.retarget && df.retarget - now <= 2 * 86400000 && df.retarget > now - 86400000)
+    add("diff", "btc", hiScale(df.change, 5), "⛏", `ビットコインの難易度調整が近づいています (${chPct(df.change)} の見込み)`, `${chMd(df.retarget)} ごろ ・ あと ${chCnt(df.remainingBlocks)} ブロック ・ ${df.change > 0 ? "採掘業者の負担が重くなる" : "採掘業者の負担が軽くなる"}`, "chain");
+  const h = d && d.hash;
+  if(h && h.d7 != null && h.d7 <= -10)
+    add("hash", "btc", hiScale(h.d7, 10), "⛏", "ハッシュレートが1週間で急に下がりました", `${h.cur} EH/s ・ 7日平均が前の週より ${chPct(h.d7)} ・ 採算の悪化で止めている採掘業者がいるかもしれません`, "chain");
+  const A = CM.data && CM.data.assets || {};
+  ["btc", "eth"].forEach(a=>{ const s = (A[a] && A[a].s) || [], L = s[s.length-1]; if(!L || L[2] == null) return;
+    const prev = s.slice(-8, -1).map(r=>r[2]).filter(x=>x != null);
+    if(L[2] < 1 && prev.some(x=>x >= 1)) add("mvrv", a, 65, "📏", `${CM_ASSET_JA[a]} の MVRV が 1 を下回りました`, `いま ${L[2].toFixed(2)} ・ 平均の買値より安い水準 (歴史的には底に近いことが多い目安)`, "chain");
+    if(L[2] > 3 && prev.some(x=>x <= 3)) add("mvrv", a, 65, "📏", `${CM_ASSET_JA[a]} の MVRV が 3 を上回りました`, `いま ${L[2].toFixed(2)} ・ 過熱の水準 (歴史的には天井に近いことが多い目安)`, "chain"); });
+  ((L2.data && L2.data.list) || []).filter(c=>c.aa >= 10000 && c.aa7 != null && c.aa7 >= 30)
+    .forEach(c=>add("l2", c.k, hiScale(c.aa7, 30), "🧩", `${c.n} の利用者が増えています (L2)`, `アクティブアドレス 1日 ${chCnt(c.aa)} ・ 前の7日より ${chPct(c.aa7)}`, "chain"));
+}
+
 /* ================= 米国のお金の流れ (財務省・NY連銀、日次) ================= */
 /* マクロのタブの下の囲み。数字と読み取りの文はサーバー (usData_) が作る。金額はすべて10億ドル単位で届く */
 const US = { data: null, loading: false };
@@ -3382,6 +3603,14 @@ const GLOSS = {
   lsratio: { n:"ロング・ショート比率", a:["ロング・ショート比率","ロングショート比率"], s:"先物で買い (ロング) を持っている口座の数 ÷ 売り (ショート) を持っている口座の数。2 なら買いの口座が売りの2倍です。", w:"口座の数なので、主に個人の傾きを表します (お金の量ではありません)。片方に大きく偏ると、逆に動いた時に清算が続いて値動きが大きくなりやすくなります。", u:"買いの口座が増えている", d:"売りの口座が増えている", r:["longshort","liq","funding","taker"] },
   taker: { n:"成行の買い・売り (テイカー)", a:["テイカー","成行の注文"], s:"値段を指定せず「今の値段ですぐに」売り買いする注文 (成行・テイカー) の量。買い÷売り が1より大きいと、急いで買う人が多いことになります。", w:"急いで動く人の向きが分かります。短い時間の勢いの目安で、続くとは限りません。", r:["lsratio","pmvol"] },
   median: { n:"中央値と50%の範囲", a:["中央値"], s:"「それより上と下が半々」になる値。50%の範囲は、その値の間に入る確率が50%という幅です。", w:"このアプリでは、Polymarket の「○○を上回るか」の各選択肢の確率をつないで計算しています。ローンチしないと全部「いいえ」になる市場は、ローンチした場合に直しています。", r:["fdv","pm"] },
+  mempool: { n:"メモリプール (承認待ちの取引)", a:["メモリプール","mempool"], s:"送られたけれど、まだブロックに入っていない (承認されていない) ビットコインの取引が待っている場所です。", w:"たまっているほど混雑していて、早く承認してもらうには高い手数料が必要になります。1ブロックに入るのはおよそ 1MB 分です。", u:"混雑していて、手数料が上がりやすい。", d:"空いていて、安い手数料でも通りやすい。", r:["satvb","btc"] },
+  satvb: { n:"sat/vB (送金手数料の単位)", a:["sat/vB"], s:"取引の大きさ (仮想バイト) 1つあたりに払う手数料です。1 sat (サトシ) は 0.00000001 BTC。", w:"混雑している時ほど高い sat/vB を払わないと後回しにされるので、ネットワークの需要の目安になります。", u:"送金や NFT・新しいトークンなどの需要が多く、混雑している。", d:"ネットワークが空いている。", r:["mempool","btc"] },
+  difficulty: { n:"難易度調整", a:["難易度調整","採掘難易度"], s:"ビットコインの採掘 (マイニング) の難しさを、約2週間 (2,016ブロック) ごとに自動で直す仕組みです。ブロックがおよそ10分に1つ出るように保ちます。", w:"上がると同じ設備で掘れるビットコインが減り、採掘業者 (マイナー) の負担が重くなります。採掘業者の売りの動きに関わることがあります。", u:"採掘の競争が激しくなり、採掘業者の負担が重くなる。", d:"採掘業者の負担が軽くなる。", r:["hashrate","btc"] },
+  hashrate: { n:"ハッシュレート", a:["ハッシュレート","EH/s"], s:"ビットコインの採掘に使われている計算力の合計です。EH/s は1秒に10の18乗回の計算。", w:"ネットワークの安全さの目安で、採掘業者がどれだけ設備にお金をかけているかを表します。", u:"採掘への投資が続いている。", d:"採算が悪くなった採掘業者が機械を止めている可能性。", r:["difficulty","btc"] },
+  mvrv: { n:"MVRV (時価総額 ÷ 実現時価総額)", a:["MVRV"], s:"いまの時価総額を、実現時価総額 (持っている人の買値の合計に近い値) で割ったもの。平均すると、持っている人がどれくらい得をしているかの目安です。", w:"目安として、1 未満は「平均の買値より安い」(歴史的には底に近いことが多い)、1〜2 はふつう、3 以上は過熱 (歴史的には天井に近いことが多い) と言われます。過去の傾向で、先のことは分かりません。", u:"利益の出ている人が多く、売りが出やすくなる。", d:"損をしている人が多い。", r:["realcap","mcap"] },
+  realcap: { n:"実現時価総額", a:["実現時価総額"], s:"それぞれのコインを、最後に動いた (売り買いされた) 時の値段で数えて合計したもの。持っている人の買値の合計に近い値です。", w:"増えていれば、前より高い値段でコインが動いていて、新しいお金が入ってきているしるしです。", u:"新しいお金が入ってきている。", d:"安く手放す人が多く、お金が出ていっている。", r:["mvrv","mcap"] },
+  activeaddr: { n:"アクティブアドレス", a:["アクティブアドレス"], s:"その日に送ったり受け取ったりした (使われた) アドレスの数です。", w:"使っている人の数の目安です。1人がいくつものアドレスを使うこともあるので、数そのものより増え方・減り方を見ます。", u:"使う人が増えている。", d:"使う人が減っている。", r:["l2","btc"] },
+  l2: { n:"レイヤー2 (L2)", a:["レイヤー2","L2"], s:"イーサリアムの上に作られた別のネットワーク (Base・Arbitrum・Optimism など)。取引をまとめてイーサリアム本体に記録することで、速く安く使えます。", w:"いまはイーサリアムの利用の多くが L2 で行われています。どの L2 に人が集まっているかで、新しいサービスやエアドロップの動きが見えます。", u:"その L2 に人とお金が集まっている。", d:"人が離れている。", r:["activeaddr","tvl","airdrop"] },
 };
 const GLOSS_ALIAS = (()=>{   /* 本文の自動リンク用: 長い言葉から先に */
   const list = [];
@@ -4115,6 +4344,7 @@ function switchTab(t){
   if(t==="hl" && !loaded.h2){ loaded.h2=1; loadHl2(); }
   if(t==="hl" && !loaded.okx){ loaded.okx=1; loadOkx(); }
   if(t==="opt" && !loaded.opt){ loaded.opt=1; loadOpt(); }
+  if(t==="chain" && !loaded.chain){ loaded.chain=1; loadBtcnet(); loadCm(); loadL2(); }
   if(t==="news" && !loaded.news){ loaded.news=1; loadNews(); }
   if(t==="flow" && !loaded.flow){ loaded.flow=1; loadFlow(); }
   if(t==="flow" && !loaded.fm){ loaded.fm=1; loadFlowMore(); }
@@ -4256,6 +4486,7 @@ function loadTop(){
   if(!loaded.cg){ loaded.cg = 1; loadCg(); }
   if(!loaded.okx){ loaded.okx = 1; loadOkx(); }
   if(!loaded.opt){ loaded.opt = 1; loadOpt(); }
+  if(!loaded.chain){ loaded.chain = 1; loadBtcnet(); loadCm(); loadL2(); }
   if(!loaded.news){ loaded.news = 1; loadNews(); }
   renderTop();
 }
@@ -4420,12 +4651,14 @@ function hiSignals(){
     if(c != null && Math.abs(c) >= 1) add("dom", "btc", hiScale(c, 1), "🧭", `BTC の占める割合が7日で${c > 0 ? "上がりました" : "下がりました"}`, `いま ${(CG.data.global || {}).btcDom}% ・ 7日で ${cgPt(c)}`, "flow"); }
   /* ニュース: 12時間以内の公式発表 (🏛) で、重要度 3 */
   nwItems().filter(x=>x.sc >= 3 && nwFeed(x.s).off && now - x.t < 12 * 3600000).forEach(x=>add("news", x.id || x.l || nwTitle(x), 60, "🏛", nwTitle(x), `${nwFeed(x.s).n} ・ ${nwAgo(x.t)}${x.sum ? " ・ " + x.sum : ""}`, "news"));
+  /* オンチェーン: 手数料・難易度調整・ハッシュレート・MVRV・L2 */
+  chSignals(add);
   /* 同じ種類・同じ対象は高い方だけ → 点数の高い順 (同じ点数は見つけた順) */
   const best = new Map();
   out.forEach((x, i)=>{ x.i = i; const k = x.kind + ":" + x.subj, o = best.get(k); if(!o || x.score > o.score) best.set(k, x); });
   return [...best.values()].sort((a, b)=>b.score - a.score || a.i - b.i).slice(0, HI_MAX);
 }
-function hiLoading(){ return [pm, MC, CMP, HL, H2, OK, OP, NW, US, CT, FL, FM, FD, CG].some(o=>o && o.loading); }
+function hiLoading(){ return [pm, MC, CMP, HL, H2, OK, OP, NW, US, CT, FL, FM, FD, CG, BN, CM, L2].some(o=>o && o.loading); }
 function renderHighlights(){
   const box = $("#hmHi");
   if(!state.settings.gasUrl && !(pm.events || []).length){ box.innerHTML = `<h3>⭐ 今日の注目</h3><div class="hint" style="margin:0">設定でサーバー (Apps Script) の URL を入れると、各タブの大きな変化をここに集めます</div>`; return; }
@@ -4550,6 +4783,8 @@ function renderTop(){
     usBody = `<div class="hm-kpis">${kp("財務省口座 (TGA)", u.tga)}${kp("ON RRP", u.rrp)}${kp("正味の流動性", u.netliq)}</div>`
       + lines.map(x=>`<div class="hm-row"><div class="hm-row-main"><small style="white-space:normal; color:var(--text)">${esc(x)}</small></div></div>`).join("");
   }
+  /* --- オンチェーン --- */
+  const chBody = chTopBody(gas);
   /* --- 記録の見張り --- */
   let healthTop = "";
   const hd = HEALTH.data;
@@ -4572,6 +4807,7 @@ function renderTop(){
     + topCard("🟢", "暗号資産の先物 (Hyperliquid)", "hl", hlBody)
     + topCard("🎯", "オプション市場 (Deribit)", "opt", opBody)
     + topCard("💧", "お金の流れ", "flow", flBody)
+    + topCard("⛓", "オンチェーン", "chain", chBody, "hm-wide")
     + topCard("🏛", "米国のお金の流れ", "btc", usBody, "hm-wide")
     + `</div>` + (hd && hd.ok ? healthTop : "");
 }
@@ -4601,7 +4837,10 @@ $("#tab-top").addEventListener("click", ev=>{
   loadFund = done(loadFund, FD); renderFund = wrap("renderFund", renderFund);
   loadHl2 = done(loadHl2, H2); renderHl2 = wrap("renderHl2", renderHl2);
   loadCg = done(loadCg, CG); renderCg = wrap("renderCg", renderCg);
-  loadOkx = done(loadOkx, OK); renderOkx = wrap("renderOkx", renderOkx); }
+  loadOkx = done(loadOkx, OK); renderOkx = wrap("renderOkx", renderOkx);
+  loadBtcnet = done(loadBtcnet, BN); renderBtcnet = wrap("renderBtcnet", renderBtcnet);
+  loadCm = done(loadCm, CM); renderCm = wrap("renderCm", renderCm);
+  loadL2 = done(loadL2, L2); renderL2 = wrap("renderL2", renderL2); }
 
 load();
 applyTheme();

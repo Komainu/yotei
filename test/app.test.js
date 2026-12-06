@@ -7,7 +7,7 @@ const { loadGas, project } = require('./helpers/gas');
 const { createClock, jstLocal } = require('./helpers/clock');
 
 const clone = x => JSON.parse(JSON.stringify(x));
-const TABS = ['top', 'news', 'poly', 'btc', 'hl', 'opt', 'flow', 'gloss', 'settings'];
+const TABS = ['top', 'news', 'poly', 'btc', 'hl', 'opt', 'chain', 'flow', 'gloss', 'settings'];
 
 /** 以前の予定管理を使っていた端末に残っている状態 */
 function oldState(clock) {
