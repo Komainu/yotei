@@ -557,6 +557,10 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 .wk-h{font-weight:700; margin:12px 0 4px}
 .wk-ul{margin:0; padding-left:1.2em; font-size:14px; line-height:1.6}
 .wk-p{margin:4px 0; font-size:14px; line-height:1.6}
+/* Kalshi 比較の話題・CME の建玉 (CFTC 週報) */
+.cmp-topics{margin:0 0 8px}
+.cmp-vol{display:block; color:var(--dim); font-size:11px}
+.ct-ext{display:inline-block; margin-top:3px; font-size:11px; padding:1px 6px; border-radius:8px; background:var(--chip, rgba(127,127,127,.12))}
 </style>
 </head>
 <body>
@@ -655,7 +659,15 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
     <div class="mc-cal" id="usCharts"></div>
     <div class="mc-cal" id="usAuc"></div>
   </section>
-  <p class="hint" style="margin-top:10px">ソース: FRED (セントルイス連銀) / 米財務省 Fiscal Data / NY連銀 Markets / Hyperliquid / DefiLlama / alternative.me。信号 (🟢🟡🔴) は一般的な目安で、売買の判断ではありません。</p>
+  <section class="us-box" id="ctBox">
+    <h3>🏛 CME のビットコイン・イーサ先物 (CFTC 週報) <span id="ctInfo" class="pm-info"></span></h3>
+    <p class="hint" style="margin:0 0 10px">米国の先物取引所 CME で、誰がどれだけ買い・売りを持っているかを、CFTC (米国の先物の監督官庁) が公表する数字 (<span class="term" data-term="cot">建玉明細</span>) で見ます。毎週金曜に発表 (火曜時点の数字)。</p>
+    <div class="chips" id="ctSw"></div>
+    <div id="ctSum"></div>
+    <div class="mc-cal" id="ctRead"></div>
+    <div class="mc-cal" id="ctCharts"></div>
+  </section>
+  <p class="hint" style="margin-top:10px">ソース: FRED (セントルイス連銀) / 米財務省 Fiscal Data / NY連銀 Markets / CFTC (建玉明細) / Hyperliquid / DefiLlama / alternative.me。信号 (🟢🟡🔴) は一般的な目安で、売買の判断ではありません。</p>
 </section>
 
 <!-- ============ Hyperliquid ============ -->
@@ -895,6 +907,7 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
         <label class="check"><input type="checkbox" data-ntf="dHl2" style="width:auto">🐋 Hyperliquid の金庫・大口・買い戻し (HLP の損益・大口の買い越し・見張っているアドレス・上場オークション)</label>
         <label class="check"><input type="checkbox" data-ntf="dUs" style="width:auto">🏛 米国のお金の流れ (財務省口座・リバースレポ・正味の流動性・SOFR・国債の入札)</label>
         <label class="check"><input type="checkbox" data-ntf="dOkx" style="width:auto">🏦 取引所の先物 (OKX のロング・ショート比率・清算・成行の買いと売り)</label>
+        <label class="check"><input type="checkbox" data-ntf="dCot" style="width:auto">🏛 CME の建玉 (CFTC 週報。新しい週報が出た後の最初の朝だけ)</label>
         <label class="check"><input type="checkbox" data-ntf="dCg" style="width:auto">🧭 暗号資産の市場全体 (BTC・ステーブルコインの占める割合・分野ごとの値動き・注目の銘柄)</label>
         <label class="check"><input type="checkbox" data-ntf="dOpt" style="width:auto">🎯 オプション市場 (予想変動率・プット/コール比率・スキュー・建玉の大きい満期)</label>
         <label class="check"><input type="checkbox" data-ntf="dFlow" style="width:auto">💧 お金の流れ (チェーンの預かり資産・ステーブルコインの増減・先物 DEX・エアドロップ候補)</label>
@@ -1017,6 +1030,7 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
       <label class="check"><input type="checkbox" value="fund" checked style="width:auto">💰 資金調達 (ニュースから)</label>
       <label class="check"><input type="checkbox" value="cg" checked style="width:auto">🧭 暗号資産の市場全体 (ドミナンスの推移・分野ごとの値動き)</label>
       <label class="check"><input type="checkbox" value="okx" checked style="width:auto">🏦 取引所の先物 (OKX のロング・ショート比率・清算)</label>
+      <label class="check"><input type="checkbox" value="cot" checked style="width:auto">🏛 CME のビットコイン・イーサ先物の建玉 (CFTC 週報)</label>
     </div>
     <div class="pm-actions"><button class="btn primary" id="repMake">まとめる</button></div>
     <div id="repOut"></div>
@@ -1044,9 +1058,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.14";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.15";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.14";
+const MIN_GAS_VERSION = "2026.12.15";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -1970,6 +1984,8 @@ $("#pmMore").addEventListener("click", e=>{ if(e.target.id === "pmMoreBtn"){ pm.
 $("#pmList").addEventListener("click", ev=>{
   const cs = ev.target.closest("[data-cmpsort]");
   if(cs){ CMP.sort = cs.dataset.cmpsort; pmRender(); return; }
+  const ct = ev.target.closest("[data-cmptopic]");
+  if(ct){ CMP.topic = ct.dataset.cmptopic; pmRender(); return; }
   if(pm.cat === "kalshi") return;
   const st = ev.target.closest("[data-star]");
   if(st){ ev.stopPropagation(); const e = pm.events.find(x=>x.id === st.dataset.star); if(e) pmToggleWatch(e); return; }
@@ -2607,6 +2623,71 @@ function renderUsAuc(){
     + `<div class="mc-w-h">📅 これからの入札 (10日以内)</div>`
     + (up.length ? up.map(a=>`<div class="us-up"><b>${esc(usMd(a.d))} (${dow(a.d)})</b><span>${esc(a.n)}</span><small>${a.amt == null ? "発行額は未発表" : "発行額 " + esc(mcMoney(a.amt))}</small></div>`).join("") : `<div class="hint">10日以内の予定はありません</div>`);
 }
+
+/* ================= CME のビットコイン・イーサ先物 (CFTC 週報) ================= */
+/* サーバー (cotData_) が12時間ごとに CFTC の週報を取り、標準とマイクロの契約を BTC・ETH の量に直して26週分を返す (doGet ?action=cot) */
+const CT = { data: null, loading: false, cur: "BTC" };
+const CT_WHO = [["am", "資産運用会社", "assetmgr", "ETF など長く持つ人たち"], ["lev", "ヘッジファンドなど", "levfund", "レバレッジをかける人たち"], ["dlr", "銀行など", "cot", "取引の仲立ちをする人たち"]];
+const CT_NAME = { BTC: "ビットコイン", ETH: "イーサ" };
+const ctR = x => Math.round(x * 10) / 10;
+/** 量: 1.2万 BTC / 850 BTC */
+function ctAmt(x, u){ const a = Math.abs(x); return (a >= 10000 ? (Math.round(a / 1000) / 10) + "万" : Math.round(a).toLocaleString("en-US")) + " " + u; }
+const ctSide = v => v >= 0 ? "買い越し" : "売り越し";
+/** 先週からの変化 (「越し」の大きさで。向きが変わった時は先週の向き) */
+function ctChg(v, c, u){
+  if(c == null) return "";
+  const p = ctR(v - c);
+  if((p >= 0) !== (v >= 0) && p !== 0) return `先週は${ctSide(p)} ${ctAmt(p, u)}`;
+  const d = ctR(Math.abs(v) - Math.abs(p));
+  return d === 0 ? "先週と同じ" : `先週から ${d > 0 ? "+" : "−"}${ctAmt(d, u)}`;
+}
+const ctMd = d => d ? `${Number(d.slice(5,7))}/${Number(d.slice(8,10))}` : "";
+async function loadCot(force){
+  if(CT.loading) return;
+  if(!state.settings.gasUrl){ $("#ctSum").innerHTML = `<div class="empty">設定でサーバー (Apps Script) の URL を入れると表示されます。</div>`; return; }
+  const cache = pmLS.get("ct_cache_v1", null);
+  if(cache && !CT.data){ CT.data = cache; renderCot(); }
+  if(!CT.data) $("#ctSum").innerHTML = Array.from({length:2}, ()=>`<div class="pm-skel"></div>`).join("");
+  CT.loading = true; $("#ctInfo").innerHTML = `<span class="spin"></span> 更新中…`;
+  try{
+    const r = await fetch(gasGetUrl("action=cot" + (force === true ? "&force=1" : "") + "&t=" + Date.now()), { redirect:"follow" });
+    const d = await r.json();
+    if(d && d.needKey) throw new Error(d.error || "合言葉が違います");
+    if(!d || !d.cot) throw new Error((d && d.error) || "サーバーが古い版です (自動公開を待ってください)");
+    CT.data = d.cot; CT.error = d.error || ""; pmLS.set("ct_cache_v1", d.cot);
+    renderCot();
+  }catch(err){
+    if(!CT.data) $("#ctSum").innerHTML = `<div class="empty">取得できませんでした: ${esc(err.message)}</div>`;
+    else $("#ctInfo").textContent = "最新の取得に失敗しました。前回の内容を表示しています";
+  }finally{ CT.loading = false; }
+}
+function renderCot(){
+  const c = CT.data; if(!c || !c.groups) return;
+  if(!c.groups[CT.cur] || !c.groups[CT.cur].last) CT.cur = Object.keys(c.groups).find(g=>c.groups[g] && c.groups[g].last) || "BTC";
+  const g = CT.cur, G = c.groups[g] || {}, o = G.last;
+  $("#ctSw").innerHTML = ["BTC", "ETH"].map(k=>`<button class="chip ${k === g ? "active" : ""}" data-ctg="${k}">${k === "BTC" ? "₿ ビットコイン" : "Ξ イーサ"}</button>`).join("");
+  if(!o){ $("#ctSum").innerHTML = `<div class="empty">${esc(CT_NAME[g] || g)} の数字がまだありません</div>`; $("#ctRead").innerHTML = ""; $("#ctCharts").innerHTML = ""; return; }
+  const ext = (k, v) => { const r = (o.rng || {})[k]; if(!r || !r.ext) return "";
+    const big = (r.ext === "max") === (v >= 0);
+    return `<span class="ct-ext">${big ? "📈" : "📉"} ${ctSide(v)}が半年でいちばん${big ? "大きい" : "小さい"}</span>`; };
+  $("#ctSum").innerHTML = `<div class="hl-sum">` + CT_WHO.map(([k, n, t, who])=>{ const v = o.net[k];
+    return `<div class="mc-card" data-ct="${k}"><div class="mc-h"><span>${esc(n)}</span>${termBtn(t)}</div><div class="mc-v">${ctSide(v)} ${esc(ctAmt(v, g))}</div>`
+      + `<div class="mc-sub">${esc(who)}<br>${esc(ctChg(v, o.chg[k], g))}${o.usd && o.usd[k] != null ? ` ・ 約${esc(mcMoney(Math.abs(o.usd[k]) / 1e9))}` : ""}</div>${ext(k, v)}<div class="mc-date">${esc(ctMd(o.d))} 時点</div></div>`; }).join("")
+    + `<div class="mc-card" data-ct="oi"><div class="mc-h"><span>建玉 (合計)</span>${termBtn("oi")}</div><div class="mc-v">${esc(ctAmt(o.oi, g))}</div><div class="mc-sub">${o.oiChg4 != null ? `4週間前より ${o.oiChg4 >= 0 ? "+" : "−"}${Math.abs(o.oiChg4)}%` : "-"}${o.usd ? ` ・ 約${esc(mcMoney(o.usd.oi / 1e9))}` : ""}</div><div class="mc-date">${esc(ctMd(o.d))} 時点</div></div>`
+    + `</div>`;
+  const rd = (c.read || {})[g] || [];
+  $("#ctRead").innerHTML = `<div class="mc-w-h" style="margin-top:0">🔎 いまの読み取り</div>`
+    + (rd.length ? `<ul class="op-read">${rd.map(x=>`<li>${linkTerms(esc(x))}</li>`).join("")}</ul>` : `<div class="hint">読み取れる材料がありません</div>`)
+    + `<div class="hint">買い越し = 買いの持ち高が売りより多い (差し引き)。標準の契約 (${g === "BTC" ? "5 BTC" : "50 ETH"}) とマイクロ (0.1 ${g}) を ${g} の量に直して足しています。公式の数字から読み取った目安で、売買の判断ではありません。</div>`;
+  const ws = G.weeks || [];
+  const net = (w, k) => ctR(w[k][0] - w[k][1]);
+  $("#ctCharts").innerHTML = `<div class="mc-w-h" style="margin-top:0">📈 差し引きの推移 (${ws.length}週・週ごと)</div><div class="hl-charts">`
+    + CT_WHO.map(([k, n, t])=>`<div class="hl-chart" data-ctchart="${k}"><div class="t"><span>${esc(n)} ${termBtn(t)}</span><b>${esc(ctSide(o.net[k]))} ${esc(ctAmt(o.net[k], g))}</b></div>${ws.length >= 2 ? hlLine(ws.map(w=>[w.d + "T00", net(w, k)]), { zero: true }) : `<div class="hint">2週分以上そろうと描きます</div>`}</div>`).join("")
+    + `</div>`;
+  const t = c.at ? new Date(c.at).toLocaleString("ja-JP", { month:"numeric", day:"numeric", hour:"2-digit", minute:"2-digit" }) : "";
+  $("#ctInfo").textContent = `${ctMd(c.rep)} (火曜) 時点の週報 ・ 毎週金曜に発表 (火曜時点の数字)` + (t ? ` ・ ${t} に確認` : "") + ((c.errors || []).length ? " ・ 最新の取得に失敗 (前回の数字です)" : "");
+}
+$("#ctBox").addEventListener("click", ev=>{ const b = ev.target.closest("[data-ctg]"); if(!b) return; CT.cur = b.dataset.ctg; renderCot(); });
 
 /* ================= ニュースと公式発表 ================= */
 /* サーバー (newsRecord_) が1時間ごとに RSS を取り込み、AI が日本語の題・一行の要約・重要度 (0〜3)・分野を付けたもの */
@@ -3268,6 +3349,10 @@ const GLOSS = {
   maxpain: { n:"マックスペイン", a:["マックスペイン","max pain","最大苦痛"], s:"満期の日にその値段で終わると、オプションの買い手が受け取るお金の合計がいちばん少なくなる (売り手がいちばん得をする) 行使価格。", w:"満期が近づくと価格がこの水準に引き寄せられやすい、という見方があります。必ずそうなるわけではなく、目安の1つです。建玉の大きい満期ほど意識されます。", r:["expiry","option","oi"] },
   expiry: { n:"満期 (オプションの期限)", a:["満期","行使価格","権利行使価格"], s:"オプションの権利が切れる日。Deribit では毎日・毎週金曜・月末・四半期末に満期があり、日本時間の17時に決まります。行使価格は、権利を使う時の値段です。", w:"月末・四半期末の満期は建玉が大きく、その前後で値動きが荒くなったり、通過後に流れが変わったりすることがあります。", r:["option","maxpain","oi"] },
   fundarb: { n:"ファンディングの差 (取引所どうし)", a:["ファンディングの差","ファンディング差"], s:"同じ銘柄でも、取引所ごとにファンディングレートが違うことがあります。その差のことです。", w:"差が大きい時は、払う側の取引所で売り・受け取る側の取引所で買うと、値動きを打ち消しつつ差を受け取れる (裁定) と言われます。ただし手数料・価格のずれ・取引所のリスクがあり、差はすぐ縮むこともあります。", r:["funding","oi"] },
+  cot: { n:"CFTC 建玉明細 (COT)", a:["建玉明細","COT"], s:"米国の先物の監督官庁 CFTC が毎週金曜に出す、先物を「誰が」どれだけ買い・売りで持っているかの公式の数字 (火曜時点)。", w:"ETF などの資産運用会社・ヘッジファンド・銀行などに分けて見られるので、値段だけでは分からない「お金の持ち手」が分かります。週に1回で、数日遅れの数字です。", u:"買い越しが増えた: その人たちの強気の持ち高が増えた。", d:"売り越しが増えた: 値下がりへの備えや、価格差取りが増えた。", r:["oi","assetmgr","levfund","basis"] },
+  assetmgr: { n:"資産運用会社", a:["資産運用会社","アセットマネージャー"], s:"ETF・年金・投資信託など、お客さんのお金を長く預かって運用する会社。", w:"CME の先物では、ETF などが長く持つための買いが多く、じわじわ動くのが特徴です。買い越しが増えると、大きなお金が値上がり側にいると読めます。", u:"長く持つ人たちの買いが増えた。", d:"長く持つ人たちが持ち高を減らした。", r:["cot","levfund"] },
+  levfund: { n:"レバレッジ・ファンド (ヘッジファンドなど)", a:["レバレッジ・ファンド","ヘッジファンド"], s:"借りたお金 (レバレッジ) も使って、短い期間で売買するヘッジファンドなど。", w:"CME のビットコイン先物では売り越しが多いですが、その多くは「ETF を買って先物を売る」価格差取り (ベーシス取引) と言われ、値下がりへの賭けとは限りません。", u:"売り越しが減った: 価格差取りの手じまい、または強気への転換。", d:"売り越しが増えた: 価格差取りの拡大、または弱気の賭け。", r:["cot","basis","lev"] },
+  basis: { n:"ベーシス取引 (価格差取り)", a:["ベーシス取引","価格差取り"], s:"現物 (や ETF) を買い、同じ量の先物を高い値段で売って、満期までの値段の差を受け取る取引。値上がり・値下がりには賭けていません。", w:"先物の値段が現物より高い (上乗せが大きい) ほど利益が大きく、ヘッジファンドが集まります。上乗せが小さくなると、まとめて手じまいされ、先物の売り越しが急に減ることがあります。", r:["levfund","cot","funding"] },
   kalshi: { n:"Kalshi (カルシ)", a:["Kalshi","カルシ"], s:"アメリカ政府 (CFTC) の規制を受けている公認の予測市場。FOMC・CPI・景気後退など、経済の市場が多いのが特徴です。", w:"同じ出来事について Polymarket と確率を比べると、どちらかが割安・割高になっている場面や、どちらが先に動くかが分かります。決着のルールが少し違うことがあるので注意が必要です。", r:["pm","pmspread","fomc"] },
   bp: { n:"bp・pt", a:["bp","ベーシスポイント"], s:"bp は金利の 0.01% のこと (25bp = 0.25%)。pt はこのアプリでは確率の「ポイント」(40% → 50% は 10pt) の意味で使っています。", r:["cut"] },
   riskon: { n:"リスクオン・リスクオフ", a:["リスクオン","リスクオフ"], s:"投資家が値動きの大きい資産 (株・暗号資産) を積極的に買う気分がリスクオン、安全な資産 (国債・金・ドル) に逃げる気分がリスクオフです。", r:["vix","hy","dxy"] },
@@ -3673,7 +3758,7 @@ $("#mcCal").addEventListener("click", ev=>{
   if(e) pmOpen(e.id); else window.open("https://polymarket.com/event/" + encodeURIComponent(b.dataset.pms), "_blank", "noopener");
 });
 /* ---- ⚖️ Polymarket と Kalshi の比較 (FOMC) ---- */
-const CMP = { data: null, loading: false, error: "", sort: "gap" };
+const CMP = { data: null, loading: false, error: "", sort: "gap", topic: "fomc" };
 async function loadCompare(){
   if(CMP.loading || !state.settings.gasUrl) return;
   CMP.loading = true;
@@ -3704,11 +3789,42 @@ function cmpMeetLabel(d){ return mcEtTime(d, 14, 0).toLocaleDateString("ja-JP", 
 /** Polymarket のイベントに対応する Kalshi の比較 (無ければ null) */
 function cmpForEvent(e){
   if(!CMP.data || !e.s) return null;
-  return (CMP.data.list || []).find(m=>m.pm && m.pm.url.endsWith("/" + encodeURIComponent(e.s))) || null;
+  const hit = m=>m.pm && m.pm.url.endsWith("/" + encodeURIComponent(e.s));
+  return (CMP.data.list || []).find(hit) || cmpTopicItems().map(x=>x.m).find(m=>hit(m) && m.rows.length) || null;
+}
+/** FOMC 以外の話題 (サーバーの cmp2。物価・年内の値段)。条件がぴったり同じ選択肢だけが rows に入っている */
+function cmpTopics(){ return (CMP.data && Array.isArray(CMP.data.topics)) ? CMP.data.topics : []; }
+/** 話題の期間ごと [{ t, m }] */
+function cmpTopicItems(){ const out = []; cmpTopics().forEach(t=>(t.list || []).forEach(m=>out.push({ t, m }))); return out; }
+/** 全部の比べた行 [{ name (話題と期間), r, topic }] (FOMC も) */
+function cmpAllRows(){
+  const out = [];
+  ((CMP.data && CMP.data.list) || []).forEach(m=>(m.rows || []).forEach(r=>{ if(r.pm && r.k) out.push({ name: cmpMeetLabel(m.d), r, topic: "fomc", d: m.d }); }));
+  cmpTopicItems().forEach(({ t, m })=>(m.rows || []).forEach(r=>out.push({ name: `${t.ja} (${m.per})`, r, topic: t.k, d: t.k + m.d })));
+  return out;
+}
+const cmpVol = v => v == null ? "-" : v >= 1e6 ? (Math.round(v/1e5)/10) + "百万" : v >= 1e4 ? (Math.round(v/1e3)/10) + "万" : Math.round(v).toLocaleString("en-US");
+const CMP_SKIP_JA = { exact: "ちょうどの値 (Kalshi に無い)", period: "期間が違う", nokalshi: "Kalshi に同じしきい値が無い" };
+/** 話題の画面 (Polymarket タブの「⚖️ Kalshi 比較」で FOMC 以外のチップを選んだ時) */
+function cmpTopicHtml(t){
+  const md = iso => { const d = new Date(iso); return isNaN(d) ? "" : d.toLocaleDateString("ja-JP", { timeZone:"Asia/Tokyo", month:"numeric", day:"numeric" }); };
+  const row = r => `<div class="cmp-row cmp-bg-${cmpLevel(r) || "n"}">
+      <div class="cmp-what"><b>${esc(r.ja)}</b></div>
+      <div><small class="cmp-th">Polymarket</small>${cmpSide(r.pm)}<small class="cmp-vol"> 出来高 ${esc(cmpVol(r.pm && r.pm.v))}ドル</small></div>
+      <div><small class="cmp-th">Kalshi</small>${cmpSide(r.k)}<small class="cmp-vol"> 出来高 ${esc(cmpVol(r.k && r.k.v))}枚</small></div><div class="cmp-dd">${cmpDiffHtml(r)}</div></div>`;
+  const link = (u, n) => /^https?:\/\//.test(String(u || "")) ? `<a href="${esc(u)}" target="_blank" rel="noopener">${n} ↗</a>` : "";
+  const list = t.list || [];
+  if(!list.length) return `<div class="hint">${esc(t.why || "比べられる市場がありません")}</div>`;
+  return list.map(m=>{
+    const sk = Object.keys(m.skip || {}).filter(k=>m.skip[k] > 0).map(k=>`${CMP_SKIP_JA[k] || k} ${m.skip[k]}件`).join("・");
+    return `<div class="cmp-meet" data-cmpper="${esc(m.d)}"><div class="cmp-h">📌 ${esc(t.ja)} ・ ${esc(m.per)}${m.end ? ` (締切 ${esc(md(m.end))})` : ""} ${m.pm ? link(m.pm.url, "Polymarket") : `<span class="hint" style="margin:0">Polymarket の市場なし</span>`} ${link(m.k && m.k.url, "Kalshi")}</div>`
+      + (m.rows.length ? m.rows.map(row).join("") : `<div class="hint">${esc(m.why || "ぴったり同じ条件の選択肢がありません")}</div>`)
+      + (sk ? `<div class="hint" style="margin:2px 0 0">比べなかった選択肢: ${esc(sk)}</div>` : "") + `</div>`;
+  }).join("") + (t.stale ? `<div class="hint">⚠ 最新の取得に失敗したため、前回の内容です</div>` : "");
 }
 function cmpCounts(){
   const n = { r:0, y:0 };
-  ((CMP.data && CMP.data.list) || []).forEach(m=>m.rows.forEach(r=>{ const lv = cmpLevel(r); if(lv) n[lv]++; }));
+  cmpAllRows().forEach(x=>{ const lv = cmpLevel(x.r); if(lv) n[lv]++; });
   return n;
 }
 /** Polymarket タブの「⚖️ Kalshi 比較」の画面 */
@@ -3720,7 +3836,20 @@ function renderCompareView(box){
   }
   const list = CMP.data.list || [];
   const t = new Date(CMP.data.at).toLocaleTimeString("ja-JP", { hour:"2-digit", minute:"2-digit" });
-  const head = `<div class="cmp-top"><div><b>⚖️ Polymarket と Kalshi の比較 (FOMC)</b> ${termBtn("kalshi")}<div class="hint" style="margin:2px 0 0">${esc(t)} 時点 ・ 差 = Polymarket − Kalshi ・ <span class="cmp-d cmp-r">赤</span> 幅を考えても${Math.round(cmpGapRed()*100)}pt以上ずれ (通知の対象) ・ <span class="cmp-d cmp-y">黄</span> それより小さなずれ</div></div>
+  const tps = cmpTopics();
+  if(CMP.topic !== "fomc" && !tps.some(x=>x.k === CMP.topic)) CMP.topic = "fomc";
+  const lvTop = rows => rows.some(r=>cmpLevel(r) === "r") ? " 🔴" : rows.some(r=>cmpLevel(r) === "y") ? " 🟡" : "";
+  const tchips = `<div class="chips cmp-topics">` + [["fomc", "🏦 FOMC", lvTop(list.flatMap(m=>m.rows.filter(r=>r.pm && r.k)))]]
+    .concat(tps.map(x=>[x.k, x.ja, lvTop((x.list || []).flatMap(m=>m.rows || []))]))
+    .map(([k, n, lv])=>`<button class="chip ${CMP.topic === k ? "active" : ""}" data-cmptopic="${esc(k)}">${esc(n)}${lv}</button>`).join("") + `</div>`;
+  if(CMP.topic !== "fomc"){
+    const tp = tps.find(x=>x.k === CMP.topic), ta = CMP.data.topicsAt ? new Date(CMP.data.topicsAt).toLocaleTimeString("ja-JP", { hour:"2-digit", minute:"2-digit" }) : "";
+    box.innerHTML = `<div class="mc-cal">${tchips}<div class="cmp-top"><div><b>⚖️ Polymarket と Kalshi の比較 (${esc(tp.ja)})</b> ${termBtn("kalshi")}<div class="hint" style="margin:2px 0 0">${ta ? esc(ta) + " 時点 ・ " : ""}しきい値と期間がぴったり同じ選択肢だけ ・ 差 = Polymarket − Kalshi ・ <span class="cmp-d cmp-r">赤</span> 幅を考えても${Math.round(cmpGapRed()*100)}pt以上ずれ (通知の対象) ・ <span class="cmp-d cmp-y">黄</span> それより小さなずれ</div></div></div>`
+      + cmpTopicHtml(tp)
+      + `<div class="hint" style="margin-top:8px">決着に使う値段の元が違うことがあります (Kalshi は CF Benchmarks の指数、Polymarket は取引所の値段など)。両方のページで確認してください。情報として比べており、売買のすすめではありません。</div></div>`;
+    return;
+  }
+  const head = tchips + `<div class="cmp-top"><div><b>⚖️ Polymarket と Kalshi の比較 (FOMC)</b> ${termBtn("kalshi")}<div class="hint" style="margin:2px 0 0">${esc(t)} 時点 ・ 差 = Polymarket − Kalshi ・ <span class="cmp-d cmp-r">赤</span> 幅を考えても${Math.round(cmpGapRed()*100)}pt以上ずれ (通知の対象) ・ <span class="cmp-d cmp-y">黄</span> それより小さなずれ</div></div>
     <div class="chips"><button class="chip ${CMP.sort === "gap" ? "active" : ""}" data-cmpsort="gap">ずれの大きい順</button><button class="chip ${CMP.sort === "meet" ? "active" : ""}" data-cmpsort="meet">会合ごと</button></div></div>`;
   const row = (m, r, showMeet) => `<div class="cmp-row cmp-bg-${cmpLevel(r) || "n"}">
       <div class="cmp-what">${showMeet ? `<small>${esc(cmpMeetLabel(m.d))}</small>` : ""}<b>${esc(r.ja)}</b></div>
@@ -3774,7 +3903,7 @@ async function loadMacro(force){
     else $("#mcInfo").textContent = "最新の取得に失敗しました。前回の内容を表示しています";
   }finally{ MC.loading = false; }
 }
-$("#mcReload").addEventListener("click", ()=>{ loadMacro(true); loadUs(true); });
+$("#mcReload").addEventListener("click", ()=>{ loadMacro(true); loadUs(true); loadCot(true); });
 
 /* ================= サーバー (Google Apps Script) ================= */
 /* 合言葉 (サーバーの API_SECRET) をすべての通信に付ける。未設定なら付けない */
@@ -3980,6 +4109,7 @@ function switchTab(t){
   if(t==="poly" && !loaded.poly){ loaded.poly=1; pmLoad(); }
   if(t==="btc" && !loaded.btc){ loaded.btc=1; loadMacro(); }
   if(t==="btc" && !loaded.us){ loaded.us=1; loadUs(); }
+  if(t==="btc" && !loaded.cot){ loaded.cot=1; loadCot(); }
   if(t==="gloss"){ renderGloss(); }
   if(t==="hl" && !loaded.hl){ loaded.hl=1; loadHl(); }
   if(t==="hl" && !loaded.h2){ loaded.h2=1; loadHl2(); }
@@ -4117,6 +4247,7 @@ function loadTop(){
   if(!loaded.poly){ loaded.poly = 1; pmLoad(); }
   if(!loaded.btc){ loaded.btc = 1; loadMacro(); }
   if(!loaded.us){ loaded.us = 1; loadUs(); }
+  if(!loaded.cot){ loaded.cot = 1; loadCot(); }
   if(!loaded.hl){ loaded.hl = 1; loadHl(); }
   if(!loaded.h2){ loaded.h2 = 1; loadHl2(); }
   if(!loaded.flow){ loaded.flow = 1; loadFlow(); }
@@ -4215,7 +4346,10 @@ function hiSignals(){
   /* Kalshi と Polymarket のずれ (赤) */
   if(CMP.data){ const red = cmpGapRed();
     (CMP.data.list || []).forEach(m=>(m.rows || []).forEach(r=>{ if(cmpLevel(r) !== "r") return;
-      add("kalshi", m.d, hiScale(r.gap, red), "⚖️", `${cmpMeetLabel(m.d)}: Kalshi とのずれ (${r.ja})`, `Polymarket ${cmpPct(r.pm.p)} ／ Kalshi ${cmpPct(r.k.p)} (差 ${Math.round(r.gap*100)}pt)`, "poly"); })); }
+      add("kalshi", m.d, hiScale(r.gap, red), "⚖️", `${cmpMeetLabel(m.d)}: Kalshi とのずれ (${r.ja})`, `Polymarket ${cmpPct(r.pm.p)} ／ Kalshi ${cmpPct(r.k.p)} (差 ${Math.round(r.gap*100)}pt)`, "poly"); }));
+    /* FOMC 以外の話題 (物価・年内の値段): 話題と期間ごとに一番ずれたもの */
+    cmpTopicItems().forEach(({ t, m })=>(m.rows || []).forEach(r=>{ if(cmpLevel(r) !== "r") return;
+      add("kalshi", t.k + ":" + m.d, hiScale(r.gap, red), "⚖️", `${t.ja}: Kalshi とのずれ (${r.ja})`, `${m.per} ・ Polymarket ${cmpPct(r.pm.p)} ／ Kalshi ${cmpPct(r.k.p)} (差 ${Math.round(r.gap*100)}pt)`, "poly"); })); }
   /* マクロ: 昨日から変わった信号 (重い指標ほど高い)・重い指標の赤 */
   if(MC.res){
     (MC.changed || []).forEach(c=>{ const w = MC_WEIGHT[c.id] || 0.5;
@@ -4265,6 +4399,17 @@ function hiSignals(){
     if(t1 != null && Math.abs(t1) >= 50) add("tga", "tga", hiScale(t1, 50), "🏛", `財務省口座 (TGA) が1日で${t1 > 0 ? "増えました (市場からお金を吸い上げ)" : "減りました (市場にお金が戻る)"}`, `1日で ${usSigned(t1)}`, "btc");
     ((u.auctions && u.auctions.recent) || []).filter(a=>a.weak && a.d >= day(now - 3 * 86400000)).forEach(a=>add("auc", a.n + a.d, 55, "🏛", `国債の入札が不調: ${a.n}`, `${usMd(a.d)} ・ 前の入札より弱い結果`, "btc"));
   }
+  /* CME の建玉 (CFTC 週報): 新しい週報 (火曜から8日以内) で、差し引きが26週の端・または1週間の変化が26週の幅の20%以上 */
+  if(CT.data && CT.data.groups && CT.data.rep && now - Date.parse(CT.data.rep + "T00:00:00Z") < 8 * 86400000){
+    Object.keys(CT.data.groups).forEach(g=>{ const o = CT.data.groups[g] && CT.data.groups[g].last; if(!o || o.d !== CT.data.rep) return;
+      CT_WHO.forEach(([k, n])=>{ const r = (o.rng || {})[k], v = o.net[k], c = o.chg[k]; if(!r) return;
+        const span = r.max - r.min;
+        if(r.ext){ const big = (r.ext === "max") === (v >= 0);
+          add("cot", g + k, 50 + (big ? 15 : 5), "🏛", `CME の${CT_NAME[g] || g}先物: ${n}の${ctSide(v)}が半年でいちばん${big ? "大きく" : "小さく"}なりました`, `${ctSide(v)} ${ctAmt(v, g)} ・ ${ctChg(v, c, g)} (${ctMd(o.d)} 時点の週報)`, "btc"); }
+        else if(c != null && span > 0 && Math.abs(c) >= 0.2 * span)
+          add("cot", g + k, hiScale(Math.abs(c) / span, 0.2), "🏛", `CME の${CT_NAME[g] || g}先物: ${n}の持ち高が1週間で大きく動きました`, `${ctSide(v)} ${ctAmt(v, g)} ・ ${ctChg(v, c, g)} (半年の幅の${Math.round(Math.abs(c) / span * 100)}%)`, "btc");
+      }); });
+  }
   /* お金の流れ: ペッグ外れ (流通5億ドル以上)・3日以内のハッキング 2,000万ドル以上・2日以内の資金調達 3,000万ドル以上・BTC の占める割合の7日の変化 1pt 以上 */
   if(FM.data){ const d = FM.data;
     ((d.pegs && d.pegs.off) || []).filter(x=>x.circ >= 5e8 && x.dev != null).forEach(x=>add("peg", x.sym, hiScale(x.dev, 0.5), "⚠", `${x.sym} が1ドルからずれています`, `${x.px != null ? x.px.toFixed(4) + "ドル" : ""} (${x.dev > 0 ? "+" : ""}${x.dev}%) ・ 流通 ${flUsd(x.circ)}`, "flow"));
@@ -4280,7 +4425,7 @@ function hiSignals(){
   out.forEach((x, i)=>{ x.i = i; const k = x.kind + ":" + x.subj, o = best.get(k); if(!o || x.score > o.score) best.set(k, x); });
   return [...best.values()].sort((a, b)=>b.score - a.score || a.i - b.i).slice(0, HI_MAX);
 }
-function hiLoading(){ return [pm, MC, CMP, HL, H2, OK, OP, NW, US, FL, FM, FD, CG].some(o=>o && o.loading); }
+function hiLoading(){ return [pm, MC, CMP, HL, H2, OK, OP, NW, US, CT, FL, FM, FD, CG].some(o=>o && o.loading); }
 function renderHighlights(){
   const box = $("#hmHi");
   if(!state.settings.gasUrl && !(pm.events || []).length){ box.innerHTML = `<h3>⭐ 今日の注目</h3><div class="hint" style="margin:0">設定でサーバー (Apps Script) の URL を入れると、各タブの大きな変化をここに集めます</div>`; return; }
@@ -4340,11 +4485,10 @@ function renderTop(){
   let kBody;
   if(!CMP.data) kBody = gas ? (CMP.error ? `<div class="hint" style="margin:0">取得できませんでした</div>` : hmWait) : hmNoGas;
   else{
-    const rows = [];
-    (CMP.data.list || []).forEach(m=>m.rows.forEach(r=>{ if(cmpLevel(r)) rows.push([m, r]); }));
-    rows.sort((a,b)=>(b[1].gap||0) - (a[1].gap||0));
-    kBody = rows.length ? rows.slice(0, 3).map(([m, r])=>`<button class="hm-row hm-click cmp-bg-${cmpLevel(r)}" data-jump="poly" data-cat="kalshi"><div class="hm-row-main"><b>${esc(cmpMeetLabel(m.d))} ― ${esc(r.ja)}</b><small>Polymarket ${cmpPct(r.pm.p)} ／ Kalshi ${cmpPct(r.k.p)}</small></div><span class="cmp-d cmp-${cmpLevel(r)}">${r.diff > 0 ? "+" : ""}${Math.round(r.diff*100)}pt</span></button>`).join("")
-      : `<div class="hm-ok">✅ 大きなずれはありません <small>(FOMC の予想は2つの市場でほぼ同じ)</small></div>`;
+    const rows = cmpAllRows().filter(x=>cmpLevel(x.r));
+    rows.sort((a,b)=>(b.r.gap||0) - (a.r.gap||0));
+    kBody = rows.length ? rows.slice(0, 3).map(({ name, r, topic })=>`<button class="hm-row hm-click cmp-bg-${cmpLevel(r)}" data-jump="poly" data-cat="kalshi" data-cmptopic="${esc(topic)}"><div class="hm-row-main"><b>${esc(name)} ― ${esc(r.ja)}</b><small>Polymarket ${cmpPct(r.pm.p)} ／ Kalshi ${cmpPct(r.k.p)}</small></div><span class="cmp-d cmp-${cmpLevel(r)}">${r.diff > 0 ? "+" : ""}${Math.round(r.diff*100)}pt</span></button>`).join("")
+      : `<div class="hm-ok">✅ 大きなずれはありません <small>(FOMC の予想は2つの市場でほぼ同じ${cmpTopics().length ? "。物価・年内の値段も" : ""})</small></div>`;
   }
   /* --- Hyperliquid --- */
   let hlBody;
@@ -4436,6 +4580,7 @@ $("#tab-top").addEventListener("click", ev=>{
   if(o){ switchTab("poly"); pmOpen(o.dataset.pmopen); return; }
   const j = ev.target.closest("[data-jump]"); if(!j) return;
   if(j.dataset.cat){ pm.cat = j.dataset.cat; }
+  if(j.dataset.cmptopic) CMP.topic = j.dataset.cmptopic;
   switchTab(j.dataset.jump);
   if(j.dataset.cat){ pmRenderCats(); pmRender(); }
   if(j.dataset.mc){ const el = $(`.mc-card[data-mc="${j.dataset.mc}"]`); if(el){ el.scrollIntoView && el.scrollIntoView({ behavior:"smooth", block:"center" }); el.classList.add("mc-flash"); setTimeout(()=>el.classList.remove("mc-flash"), 1600); } }
@@ -4451,6 +4596,7 @@ $("#tab-top").addEventListener("click", ev=>{
   loadMacro = done(loadMacro, MC); loadHl = done(loadHl, HL); loadFlow = done(loadFlow, FL); loadOpt = done(loadOpt, OP); renderOpt = wrap("renderOpt", renderOpt);
   loadNews = done(loadNews, NW); renderNews = wrap("renderNews", renderNews);
   loadUs = done(loadUs, US); renderUs = wrap("renderUs", renderUs);
+  loadCot = done(loadCot, CT); renderCot = wrap("renderCot", renderCot);
   loadFlowMore = done(loadFlowMore, FM); renderFlowMore = wrap("renderFlowMore", renderFlowMore);
   loadFund = done(loadFund, FD); renderFund = wrap("renderFund", renderFund);
   loadHl2 = done(loadHl2, H2); renderHl2 = wrap("renderHl2", renderHl2);

@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.14';
+const GAS_VERSION = '2026.12.15';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -186,6 +186,11 @@ function doGetInner_(e) {
     try { d = okxData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
     return json({ ok: !!d, version: GAS_VERSION, error: err || OKX_LAST_ERR, okx: d, hist: okxHist_(120), coins: OKX_COINS.map(function (c) { return c.c; }) });
   }
+  if (action === 'cot') {
+    let d = null, err = null;
+    try { d = cotData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || COT_LAST_ERR, cot: d, contracts: COT_CONTRACTS.map(function (c) { return { code: c.code, g: c.g, size: c.size, n: c.n }; }) });
+  }
   if (action === 'news') {
     const days = Math.max(1, Math.min(NEWS_LATEST_DAYS, Number(e.parameter.days) || 3));
     let d = null;
@@ -204,7 +209,10 @@ function doGetInner_(e) {
     return json({ ok: true, version: GAS_VERSION, health: pmHealth_() });
   }
   if (action === 'compare') {
-    return json(Object.assign({ version: GAS_VERSION }, fedCompareLatest_()));
+    const cmp = fedCompareLatest_(), c2 = cmp2Cache_();
+    cmp.topics = c2 && c2.topics ? c2.topics : [];   // FOMC 以外の話題 (定期の取得 cmp2 が作ったものを読むだけ。ここでは取りに行かない)
+    cmp.topicsAt = c2 ? c2.at : null;
+    return json(Object.assign({ version: GAS_VERSION }, cmp));
   }
   if (action === 'macro') {
     const mac = macroData_(e.parameter.force === '1');
@@ -1088,7 +1096,9 @@ function pmDigestMain_() {
     const day = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M月d日');
     let mac = null;
     try { mac = pmMacroSection_(); } catch (e) { Logger.log('天気図をまとめに入れられません: ' + e); }
-    let ml = null, flow = null, optS = null, newsS = null, usS = null, deals = null, hl2S = null, fundS = null, okxS = null, cgS = null;
+    let ml = null, flow = null, optS = null, newsS = null, usS = null, deals = null, hl2S = null, fundS = null, okxS = null, cgS = null, cmpS = null, cotS = null;
+    if (ntf_().kalshi) { try { cmpS = pmCmpSection_(); } catch (e) { Logger.log('Kalshi とのずれをまとめに入れられません: ' + e); } }
+    if (ntf_().dCot) { try { cotS = pmCotSection_(); } catch (e) { Logger.log('CME の建玉 (CFTC) をまとめに入れられません: ' + e); } }
     if (ntf_().dNews) { try { newsS = pmNewsSection_(); } catch (e) { Logger.log('ニュースをまとめに入れられません: ' + e); } }
     if (ntf_().dFund) { try { fundS = pmFundSection_(); } catch (e) { Logger.log('資金調達をまとめに入れられません: ' + e); } }
     if (ntf_().dHl2) { try { hl2S = pmHl2Section_(); } catch (e) { Logger.log('Hyperliquid の金庫・大口をまとめに入れられません: ' + e); } }
@@ -1104,8 +1114,9 @@ function pmDigestMain_() {
       + sec('24時間で大きく動いた市場', movers, '大きな動きはありませんでした') + '\n'
       + sec('ウォッチ中の市場', watch, 'ウォッチ中の市場はありません (アプリで ☆ を押すと入ります)') + '\n'
       + sec('新しく出てきた市場', fresh, 'ありませんでした') + '\n'
+      + (cmpS ? cmpS.text + '\n' : '')
       + (newsS ? newsS.text + '\n' : '') + (fundS ? fundS.text + '\n' : '')
-      + (ml ? ml.text + '\n' : '') + (usS ? usS.text + '\n' : '') + (hl2S ? hl2S.text + '\n' : '') + (okxS ? okxS.text + '\n' : '') + (cgS ? cgS.text + '\n' : '') + (optS ? optS.text + '\n' : '') + (flow ? flow.text + '\n' : '') + (deals ? deals.text + '\n' : '')
+      + (ml ? ml.text + '\n' : '') + (usS ? usS.text + '\n' : '') + (hl2S ? hl2S.text + '\n' : '') + (okxS ? okxS.text + '\n' : '') + (cotS ? cotS.text + '\n' : '') + (cgS ? cgS.text + '\n' : '') + (optS ? optS.text + '\n' : '') + (flow ? flow.text + '\n' : '') + (deals ? deals.text + '\n' : '')
       + '■ 記録の状況\n・台帳 ' + st.markets + '件 ／ 決着済み ' + st.resolved + '件' + (st.since ? ' ／ ' + st.since + ' から記録中' : '') + (st.error ? '\n・⚠ ' + st.error : '') + pmHealthLine_() + '\n\n'
       + '※ ポリマーケット記録アプリが毎朝' + PM_DIGEST_HOUR + '時に送っています。売買はしていません。';
     const h = function (title, list, empty) {
@@ -1120,9 +1131,10 @@ function pmDigestMain_() {
       to: to, subject: '【ポリマーケット】' + day + 'のまとめ' + (mac ? ' ' + mac.sky[1] + mac.sky[2] : '') + (movers.length ? ' — 大きな動き' + movers.length + '件' : ''), body: text,
       htmlBody: pmMailHtml_('🗞 ' + day + ' のまとめ', (mac ? '<tr><td style="padding:6px 0 2px;font-weight:700;font-size:15px">🌐 相場の天気図</td></tr>' + mac.html : '') + h('📈 24時間で大きく動いた市場', movers, '大きな動きはありませんでした')
         + h('⭐ ウォッチ中の市場', watch, 'ウォッチ中の市場はありません') + h('🆕 新しく出てきた市場', fresh, 'ありませんでした')
-        + (newsS ? newsS.html : '') + (fundS ? fundS.html : '') + (ml ? ml.html : '') + (usS ? usS.html : '') + (hl2S ? hl2S.html : '') + (okxS ? okxS.html : '') + (cgS ? cgS.html : '') + (optS ? optS.html : '') + (flow ? flow.html : '') + (deals ? deals.html : '')),
+        + (cmpS ? cmpS.html : '') + (newsS ? newsS.html : '') + (fundS ? fundS.html : '') + (ml ? ml.html : '') + (usS ? usS.html : '') + (hl2S ? hl2S.html : '') + (okxS ? okxS.html : '') + (cotS ? cotS.html : '') + (cgS ? cgS.html : '') + (optS ? optS.html : '') + (flow ? flow.html : '') + (deals ? deals.html : '')),
     });
     props.setProperty('PM_DIGEST_LAST', new Date().toISOString());
+    if (cotS && cotS.rep) props.setProperty('COT_DIGEST_REP', cotS.rep);   // この週報はまとめに入れた (次からは1行だけ)
     hbOk_('digest');
   } catch (e) {
     props.setProperty('PM_LAST_ERROR', new Date().toISOString() + ' 毎朝のまとめ: ' + String(e));
@@ -1728,7 +1740,7 @@ const pmP_ = function (p) { return p == null || isNaN(p) ? '-' : (Math.round(p *
  */
 function pmReport_(opt) {
   const days = Math.max(1, Math.min(365, Number(opt.days) || 30));
-  const parts = Array.isArray(opt.parts) && opt.parts.length ? opt.parts : ['macro', 'watch', 'alerts', 'resolve', 'kalshi', 'hl', 'llama', 'opt', 'news', 'us', 'deals', 'hl2', 'fund', 'cg', 'okx'];
+  const parts = Array.isArray(opt.parts) && opt.parts.length ? opt.parts : ['macro', 'watch', 'alerts', 'resolve', 'kalshi', 'hl', 'llama', 'opt', 'news', 'us', 'deals', 'hl2', 'fund', 'cg', 'okx', 'cot'];
   const to = pmJstDay_(Date.now()), from = pmDayAdd_(to, -days);
   const cat = pmLoadCatalog_();
   const ja = pmLoadJson_('tr.json');
@@ -1839,6 +1851,7 @@ function pmReport_(opt) {
     lines.push('同じ会合・同じ結果についての、2つの予測市場の確率。差 = Polymarket − Kalshi。');
     lines.push(pmMdTable_(['日付', 'FOMC の日', '結果', 'Polymarket', 'Kalshi', '差'], rows));
     lines.push('');
+    try { cmp2ReportLines_(from, to).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('### FOMC 以外の話題', '(読み出せませんでした: ' + e + ')', ''); }
   }
   if (parts.indexOf('hl') >= 0) {
     const all = hlLoad_(hlMonths_(Date.now(), Math.ceil(days / 28) + 1));
@@ -1896,6 +1909,7 @@ function pmReport_(opt) {
   if (parts.indexOf('hl2') >= 0) { try { hl2ReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 12. Hyperliquid の金庫・大口・買い戻し', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('cg') >= 0) { try { cgReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 14. 暗号資産の市場全体 (CoinGecko)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('okx') >= 0) { try { okxReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 15. 取引所の先物 (OKX)', '(読み出せませんでした: ' + e + ')', ''); } }
+  if (parts.indexOf('cot') >= 0) { try { cotReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 16. CME のビットコイン・イーサ先物の建玉 (CFTC 週報)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('fund') >= 0) { try { fundReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 13. 資金調達 (ニュースから)', '(読み出せませんでした: ' + e + ')', ''); } }
   const text = lines.join('\n');
   return { ok: true, text: text, chars: text.length, from: from, to: to };
@@ -1942,6 +1956,11 @@ function fedAdd_(boxes, k, x) {
   b.p += x.p; b.bid += x.bid || 0; b.ask += x.ask || 0; b.v += x.v || 0; b.n++;
 }
 const fedR_ = function (x) { return Math.round(x * 1000) / 1000; };
+/** 買値と売値の幅を考えたずれ: 2つの幅が重ならない分だけ (どちらかに幅が無い時は値段の差)。FOMC とほかの話題で同じ式 */
+function cmpGap_(kk, pp) {
+  const hasK = kk.bid > 0 && kk.ask > 0, hasP = pp.bid > 0 && pp.ask > 0;
+  return hasK && hasP ? Math.max(0, Math.max(kk.bid, pp.bid) - Math.min(kk.ask, pp.ask)) : Math.abs(kk.p - pp.p);
+}
 /** Kalshi: 開いている FOMC の会合 → [{ d: 'YYYY-MM-DD', t: 題名, ticker, boxes }] */
 function kalshiFedMeetings_() {
   const d = kalshiFetch_('/events?status=open&series_ticker=KXFEDDECISION&with_nested_markets=true&limit=10');
@@ -1981,11 +2000,7 @@ function fedCompare_() {
     const rows = FED_BOXES.filter(function (b) { return k.boxes[b] || (pm && pm.boxes[b]); }).map(function (b) {
       const kk = k.boxes[b], pp = pm && pm.boxes[b];
       // 買値と売値の幅を考えたずれ: 2つの幅が重ならない分だけ (幅が無い時は値段の差)
-      let gap = null;
-      if (kk && pp) {
-        const hasK = kk.bid > 0 && kk.ask > 0, hasP = pp.bid > 0 && pp.ask > 0;
-        gap = hasK && hasP ? Math.max(0, Math.max(kk.bid, pp.bid) - Math.min(kk.ask, pp.ask)) : Math.abs(kk.p - pp.p);
-      }
+      const gap = kk && pp ? cmpGap_(kk, pp) : null;
       return { b: b, ja: FED_BOX_JA[b],
         k: kk ? { p: fedR_(kk.p), bid: fedR_(kk.bid), ask: fedR_(kk.ask), v: Math.round(kk.v) } : null,
         pm: pp ? { p: fedR_(pp.p), bid: fedR_(pp.bid), ask: fedR_(pp.ask), v: Math.round(pp.v) } : null,
@@ -2043,6 +2058,271 @@ function fedCompareLatest_() {
     catch (e) { if (!cur) return { ok: false, error: String(e) }; }
   }
   return { ok: true, at: cur.at, list: cur.list, gapAlert: ntf_().gap / 100 };
+}
+
+// =====================================================================
+//  Kalshi と Polymarket の比較 その2 (FOMC 以外の話題)
+//    CMP_TOPICS の話題ごとに、Kalshi の公開 API (/markets?series_ticker=…&status=open) と Polymarket の public-search を取り、
+//    「まったく同じ意味」の選択肢だけを並べる (しきい値・期間がぴったり同じもの。少しでも違えば比べずに、理由を数えて skip に残す)。
+//      cpi    … 米国 CPI 前年比 (KXCPIYOY「above X%」⇔「<Month> Inflation US - Annual」の端の箱 ≥X% / ≤X%。真ん中の「ちょうど X%」は Kalshi に無いので比べない)
+//      btcmax / btcmin / ethmax / ethmin … 年内に届くか・下がるか (KXBTCMAXY・KXBTCMINY・KXETHMAXY・KXETHMINY ⇔「What price will Bitcoin/Ethereum hit in 2026?」の ↑/↓)
+//    期間: CPI は「○年○月までの12か月」が同じもの。年内の値段は、締切が同じ年末で、数え始め (Kalshi は open_time、Polymarket は startDate。どちらも1月1日より前なら1月1日) の差が7日以内のもの
+//    1回に Kalshi 5回 + Polymarket 3回 (同じ検索は1回にまとめる)。定期の取得 SIDE_JOBS の cmp2 (1時間ごと)
+//    cmp2-latest.json … { at, topics: [...], errors } / cmp2-YYYY-MM.json … { rows: [{ t, k: 話題, d: 期間, b: { 箱: [Polymarket, Kalshi] } }] }
+// =====================================================================
+
+const CMP2_START_TOL = 7 * 86400000;   // 年内の値段: 数え始めの差がこれ以内なら同じ期間とみなす (Kalshi は出した日から数える)
+const CMP2_MON = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const cmp2Num_ = function (n) { return String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); };
+/** 1月1日 0時 (米国東部 = UTC 5時) */
+const cmp2Jan1_ = function (y) { return Date.UTC(y, 0, 1, 5); };
+/** 「ending November 2026」→ '2026-11' (無ければ null) */
+function cmp2Ending_(s) {
+  const m = String(s || '').match(/ending (?:in )?([A-Za-z]+) (\d{4})/);
+  const i = m ? CMP2_MON.indexOf(m[1].toLowerCase()) : -1;
+  return i < 0 ? null : m[2] + '-' + ('0' + (i + 1)).slice(-2);
+}
+/** Kalshi の市場 → 値段 (side = 'yes' | 'no') */
+function cmp2KQuote_(m, side) {
+  const no = side === 'no';
+  const bid = Number(no ? m.no_bid_dollars : m.yes_bid_dollars) || 0, ask = Number(no ? m.no_ask_dollars : m.yes_ask_dollars) || 0;
+  let last = Number(m.last_price_dollars);
+  if (no && !isNaN(last)) last = 1 - last;
+  return { p: fedMid_(bid, ask, isNaN(last) ? null : last), bid: bid, ask: ask, v: Number(m.volume_24h_fp) || 0, t: m.ticker };
+}
+/** Polymarket の市場 → 値段 (「はい」の側) */
+function cmp2PQuote_(m) {
+  const p = Number(pmJsonArr_(m.outcomePrices)[0]);
+  if (isNaN(p)) return null;
+  const bid = Number(m.bestBid) || 0, ask = Number(m.bestAsk) || 0;
+  return { p: bid > 0 && ask > 0 ? fedMid_(bid, ask, p) : p, bid: bid, ask: ask, v: Number(m.volume24hr) || 0 };
+}
+/** 箱の名前 (記録から表を作る時にも使う) */
+function cmp2KeyJa_(key) {
+  const a = String(key).split(':'), n = Number(a[1]);
+  if (a[0] === 'ge') return n.toFixed(1) + '% 以上';
+  if (a[0] === 'le') return n.toFixed(1) + '% 以下';
+  if (a[0] === 'up') return cmp2Num_(n) + 'ドルに届く';
+  if (a[0] === 'down') return cmp2Num_(n) + 'ドルまで下がる';
+  return String(key);
+}
+
+/** 年内の値段の話題 (↑ 届く / ↓ 下がる) を作る */
+function cmp2HitTopic_(k, ja, series, coin, dir) {
+  return {
+    k: k, ja: ja, kSeries: series, unit: 'ドル', kind: 'hit',
+    pmQueries: function (per) { return ['What price will ' + coin + ' hit in ' + per.y]; },
+    /** Kalshi: いちばん近い締切のイベント1つ */
+    pick: function (evs, now) { return evs.filter(function (e) { return e.end > now; }).slice(0, 1); },
+    period: function (ev) {
+      const y = new Date(ev.end - 6 * 3600000).getUTCFullYear();
+      return { key: 'Y' + y, y: y, ja: y + '年末まで', end: ev.end };
+    },
+    pmEvent: function (list, per) {
+      const re = new RegExp('what price will ' + coin + ' hit in ' + per.y, 'i');
+      return list.filter(function (e) { return re.test(e.title || '') && !e.closed && new Date(Date.parse(e.endDate) - 6 * 3600000).getUTCFullYear() === per.y; })[0] || null;
+    },
+    /** 箱: 'up:110000' (Kalshi の above $109,999.99 と Polymarket の ↑ 110,000 は同じ) / 'down:60000'。start = 数え始め */
+    bucket: function (m, site, per) {
+      let n = null, d = null, start;
+      if (site === 'k') {
+        if (dir === 'up' && m.strike_type === 'greater' && m.floor_strike != null) { n = Math.round(Number(m.floor_strike) + 0.01); d = 'up'; }
+        if (dir === 'down' && m.strike_type === 'less' && m.cap_strike != null) { n = Math.round(Number(m.cap_strike)); d = 'down'; }
+        start = Date.parse(m.open_time);
+      } else {
+        const g = String(m.groupItemTitle || ''), q = String(m.question || '');
+        const num = function (s) { return Number(String(s).replace(/[^0-9.]/g, '')); };
+        let x;
+        if (/^\s*↑/.test(g)) { d = 'up'; n = num(g); }
+        else if (/^\s*↓/.test(g)) { d = 'down'; n = num(g); }
+        else if ((x = q.match(/reach \$([\d,]+)/i))) { d = 'up'; n = num(x[1]); }
+        else if ((x = q.match(/dip to \$([\d,]+)/i))) { d = 'down'; n = num(x[1]); }
+        if (d !== dir) return [];
+        start = Date.parse(m.startDate);
+      }
+      if (!n || d !== dir) return [];
+      return [{ key: d + ':' + n, side: 'yes', start: Math.max(cmp2Jan1_(per.y), isNaN(start) ? 0 : start) }];
+    },
+  };
+}
+
+const CMP_TOPICS = [
+  { k: 'cpi', ja: '米国の物価 (CPI・前年比)', kSeries: 'KXCPIYOY', unit: '%', kind: 'cpi',
+    pmQueries: function () { return ['Inflation US Annual']; },
+    /** Kalshi: 締切の近い順に2つまで */
+    pick: function (evs, now) { return evs.filter(function (e) { return e.end > now; }).slice(0, 2); },
+    period: function (ev) {
+      const key = cmp2Ending_(ev.markets[0] && ev.markets[0].rules_primary);
+      return key ? { key: key, y: Number(key.slice(0, 4)), ja: Number(key.slice(0, 4)) + '年' + Number(key.slice(5)) + '月までの1年', end: ev.end } : null;
+    },
+    pmEvent: function (list, per) {
+      return list.filter(function (e) { return !e.closed && /annual/i.test(e.title || '') && /inflation/i.test(e.title || '') && cmp2Ending_(e.description) === per.key; })[0] || null;
+    },
+    /** Kalshi の「above X%」(0.1刻みの発表値) = Polymarket の「X+0.1% 以上」(はい) / 「X% 以下」(Kalshi のいいえ)。Polymarket の「ちょうど X%」は Kalshi に無い */
+    bucket: function (m, site) {
+      if (site === 'k') {
+        if (m.strike_type !== 'greater' || m.floor_strike == null) return [];
+        const f = Math.round(Number(m.floor_strike) * 10);
+        return [{ key: 'ge:' + ((f + 1) / 10).toFixed(1), side: 'yes' }, { key: 'le:' + (f / 10).toFixed(1), side: 'no' }];
+      }
+      const g = String(m.groupItemTitle || ''), q = String(m.question || '');
+      const x = g.match(/(\d+(?:\.\d)?)\s*%/) || q.match(/(\d+(?:\.\d)?)\s*%/);
+      if (!x) return [];
+      const n = Number(x[1]).toFixed(1);
+      if (/≥|>=|or more|or higher|or above/i.test(g + ' ' + q)) return [{ key: 'ge:' + n, side: 'yes' }];
+      if (/≤|<=|or less|or lower|or below/i.test(g + ' ' + q)) return [{ key: 'le:' + n, side: 'yes' }];
+      return [{ key: 'eq:' + n, side: 'yes', exact: true }];
+    } },
+  cmp2HitTopic_('btcmax', 'ビットコインの年内の高値', 'KXBTCMAXY', 'Bitcoin', 'up'),
+  cmp2HitTopic_('btcmin', 'ビットコインの年内の安値', 'KXBTCMINY', 'Bitcoin', 'down'),
+  cmp2HitTopic_('ethmax', 'イーサリアムの年内の高値', 'KXETHMAXY', 'Ethereum', 'up'),
+  cmp2HitTopic_('ethmin', 'イーサリアムの年内の安値', 'KXETHMINY', 'Ethereum', 'down'),
+];
+
+/** Kalshi の開いている市場 → イベントごと [{ ticker, end, markets }] (締切の早い順) */
+function cmp2KEvents_(series) {
+  const d = kalshiFetch_('/markets?series_ticker=' + encodeURIComponent(series) + '&status=open&limit=200');
+  const by = {};
+  (d.markets || []).forEach(function (m) {
+    if (!m.event_ticker) return;
+    const e = by[m.event_ticker] || (by[m.event_ticker] = { ticker: m.event_ticker, end: 0, markets: [] });
+    e.markets.push(m);
+    e.end = Math.max(e.end, Date.parse(m.close_time) || 0);
+  });
+  return Object.keys(by).map(function (k) { return by[k]; }).sort(function (a, b) { return a.end - b.end; });
+}
+/** 1つの話題を比べる。pmCache = 同じ回の Polymarket の検索の控え */
+function cmp2Topic_(t, pmCache, now) {
+  const base = { k: t.k, ja: t.ja, unit: t.unit, kurl: 'https://kalshi.com/markets/' + t.kSeries.toLowerCase(), list: [] };
+  const evs = t.pick(cmp2KEvents_(t.kSeries), now);
+  if (!evs.length) { base.why = 'Kalshi に開いている市場がありません'; return base; }
+  evs.forEach(function (ev) {
+    const per = t.period(ev);
+    if (!per) return;
+    let pmList = [];
+    t.pmQueries(per).forEach(function (q) {
+      if (!pmCache[q]) pmCache[q] = (pmFetch_('/public-search?q=' + encodeURIComponent(q) + '&limit_per_type=10&events_status=active') || {}).events || [];
+      pmList = pmList.concat(pmCache[q]);
+    });
+    const pe = t.pmEvent(pmList, per);
+    const out = { d: per.key, per: per.ja, end: new Date(per.end).toISOString(), k: { ticker: ev.ticker, url: base.kurl }, pm: pe ? { t: pe.title, url: 'https://polymarket.com/event/' + pe.slug } : null,
+      rows: [], skip: { exact: 0, period: 0, nokalshi: 0 } };
+    base.list.push(out);
+    if (!pe) { out.why = 'Polymarket に同じ期間の市場が見つかりません'; return; }
+    const kb = {};
+    ev.markets.forEach(function (m) { t.bucket(m, 'k', per).forEach(function (b) { kb[b.key] = { q: cmp2KQuote_(m, b.side), start: b.start }; }); });
+    const best = {};
+    (pe.markets || []).filter(function (m) { return !m.closed; }).forEach(function (m) {
+      t.bucket(m, 'pm', per).forEach(function (b) {
+        if (b.exact) { out.skip.exact++; return; }
+        const kk = kb[b.key];
+        if (!kk) { out.skip.nokalshi++; return; }
+        if (kk.start != null && b.start != null && Math.abs(kk.start - b.start) > CMP2_START_TOL) { out.skip.period++; return; }
+        const pq = cmp2PQuote_(m);
+        if (!pq) return;
+        const dd = kk.start != null && b.start != null ? Math.abs(kk.start - b.start) : 0;
+        if (!best[b.key] || dd < best[b.key].dd) best[b.key] = { dd: dd, pq: pq };
+      });
+    });
+    out.rows = Object.keys(best).map(function (key) {
+      const kq = kb[key].q, pq = best[key].pq;
+      const r6 = function (x) { return { p: fedR_(x.p), bid: fedR_(x.bid), ask: fedR_(x.ask), v: Math.round(x.v) }; };
+      return { b: key, ja: cmp2KeyJa_(key), k: Object.assign(r6(kq), { t: kq.t }), pm: r6(pq), diff: fedR_(pq.p - kq.p), gap: fedR_(cmpGap_(kq, pq)), n: Number(key.split(':')[1]) };
+    }).sort(function (a, b) { return a.n - b.n; });
+    out.rows.forEach(function (r) { delete r.n; });
+    if (!out.rows.length) out.why = 'ぴったり同じ条件の選択肢がありません';
+  });
+  if (!base.list.length) base.why = '期間を読み取れませんでした';
+  return base;
+}
+function cmp2Cache_() { try { return JSON.parse(pmRead_('cmp2-latest.json') || 'null'); } catch (e) { return null; } }
+/** 全部の話題を比べる。落ちた話題は前回の値のまま (stale) で errors に名前。全部落ちたら投げる */
+function cmp2Data_() {
+  const prev = cmp2Cache_(), now = Date.now(), pmCache = {}, errors = [];
+  const topics = CMP_TOPICS.map(function (t) {
+    try { return cmp2Topic_(t, pmCache, now); }
+    catch (e) {
+      errors.push(t.ja);
+      Logger.log('Kalshi 比較 (' + t.k + ') に失敗: ' + e);
+      const old = prev && (prev.topics || []).filter(function (x) { return x.k === t.k; })[0];
+      return old ? Object.assign({}, old, { stale: true }) : { k: t.k, ja: t.ja, unit: t.unit, kurl: 'https://kalshi.com/markets/' + t.kSeries.toLowerCase(), list: [], why: '取得できませんでした', stale: true };
+    }
+  });
+  if (errors.length === CMP_TOPICS.length) throw new Error('Kalshi・Polymarket の比較 (FOMC 以外) を1つも取得できませんでした');
+  return { at: now, topics: topics, errors: errors };
+}
+/** 1時間ごと (SIDE_JOBS): 比べて記録し、大きなずれを通知する (FOMC と同じ基準・同じスイッチ) */
+function cmp2Record_() {
+  const d = cmp2Data_(), now = d.at;
+  pmWrite_('cmp2-latest.json', JSON.stringify(d));
+  const name = 'cmp2-' + Utilities.formatDate(new Date(now), 'Asia/Tokyo', 'yyyy-MM') + '.json';
+  const log = pmLoadJson_(name);
+  log.rows = log.rows || [];
+  d.topics.forEach(function (t) {
+    if (t.stale) return;
+    t.list.forEach(function (m) {
+      if (!m.rows.length) return;
+      const b = {};
+      m.rows.forEach(function (r) { b[r.b] = [r.pm.p, r.k.p]; });
+      log.rows.push({ t: new Date(now).toISOString(), k: t.k, d: m.d, b: b });
+    });
+  });
+  pmWrite_(name, JSON.stringify(log));
+  const props = PropertiesService.getScriptProperties(), to = pmMailTo_(), NT = ntf_(), gapMin = NT.gap / 100;
+  if (!to || !pmMailOn_('PM_ALERT_ON') || !NT.kalshi) return d;
+  let sent = {};
+  try { sent = JSON.parse(props.getProperty('CMP2_GAP_SENT') || '{}') || {}; } catch (e) {}
+  const hits = [];
+  d.topics.forEach(function (t) { if (t.stale) return; t.list.forEach(function (m) { m.rows.forEach(function (r) {
+    const key = t.k + ':' + m.d + ':' + r.b;
+    if (r.gap != null && r.gap >= gapMin - 1e-9 && !(sent[key] && now - sent[key] < FED_GAP_COOLDOWN)) { hits.push({ t: t, m: m, r: r }); sent[key] = now; }
+  }); }); });
+  if (!hits.length) return d;
+  const pct = function (x) { return Math.round(x * 100) + '%'; };
+  const body = 'Polymarket と Kalshi で、同じ条件の予想が大きくずれています (買値・売値の幅を考えても ' + NT.gap + 'pt 以上)。\n\n'
+    + hits.map(function (h) {
+      return '・' + h.t.ja + ' (' + h.m.per + ') ― ' + h.r.ja + ': Polymarket ' + pct(h.r.pm.p) + ' (買' + pct(h.r.pm.ask) + '/売' + pct(h.r.pm.bid) + ') ／ Kalshi ' + pct(h.r.k.p) + ' (買' + pct(h.r.k.ask) + '/売' + pct(h.r.k.bid) + ') → ずれ ' + Math.round(h.r.gap * 100) + 'pt'
+        + '\n  Polymarket: ' + (h.m.pm ? h.m.pm.url : '-') + '\n  Kalshi: ' + h.m.k.url;
+    }).join('\n')
+    + '\n\n※ 決着に使う値段の元 (Kalshi は CF Benchmarks・Polymarket は取引所の値段など) が違うことがあります。売買はしていません。';
+  MailApp.sendEmail({ to: to, subject: '【ポリマーケット】Kalshi とのずれ ' + hits.length + '件: ' + hits[0].t.ja + ' ' + hits[0].r.ja, body: body });
+  Object.keys(sent).forEach(function (k) { if (now - sent[k] > 3 * 86400000) delete sent[k]; });
+  props.setProperty('CMP2_GAP_SENT', JSON.stringify(sent));
+  return d;
+}
+/** 毎朝のまとめ: FOMC とほかの話題で、ずれが通知の基準の半分以上のもの (大きい順に8つまで)。無ければ null */
+function pmCmpSection_() {
+  const half = ntf_().gap / 200, items = [];
+  const fed = (function () { try { return JSON.parse(pmRead_('fed-compare-latest.json') || 'null'); } catch (e) { return null; } })();
+  ((fed && fed.list) || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r.pm && r.k && r.gap != null && r.gap >= half - 1e-9) items.push({ n: m.d + ' の FOMC', r: r, pm: m.pm && m.pm.url, k: m.k && m.k.url }); }); });
+  const c2 = cmp2Cache_();
+  ((c2 && c2.topics) || []).forEach(function (t) { (t.list || []).forEach(function (m) { (m.rows || []).forEach(function (r) { if (r.gap != null && r.gap >= half - 1e-9) items.push({ n: t.ja + ' (' + m.per + ')', r: r, pm: m.pm && m.pm.url, k: m.k && m.k.url }); }); }); });
+  if (!items.length) return null;
+  items.sort(function (a, b) { return b.r.gap - a.r.gap; });
+  const top = items.slice(0, 8), pct = function (x) { return Math.round(x * 100) + '%'; };
+  const line = function (x) { return x.n + ' ― ' + x.r.ja + ': Polymarket ' + pct(x.r.pm.p) + ' ／ Kalshi ' + pct(x.r.k.p) + ' (幅を考えたずれ ' + Math.round(x.r.gap * 100) + 'pt)'; };
+  const text = '■■ Polymarket と Kalshi のずれ\n' + top.map(function (x) { return '・' + line(x); }).join('\n') + '\n'
+    + (items.length > top.length ? '・ほか ' + (items.length - top.length) + '件\n' : '');
+  const html = pmMailHead_('⚖️ Polymarket と Kalshi のずれ') + top.map(function (x) {
+    return pmMailRow_(esc(line(x)) + ' ' + (x.pm && /^https?:\/\//.test(x.pm) ? '<a href="' + esc(x.pm) + '">Polymarket</a> ' : '') + (x.k && /^https?:\/\//.test(x.k) ? '<a href="' + esc(x.k) + '">Kalshi</a>' : ''));
+  }).join('');
+  return { text: text, html: html };
+}
+/** AI に渡すレポートの節 (FOMC の表の後): 日ごとの最後の値 */
+function cmp2ReportLines_(from, to) {
+  const lines = ['### FOMC 以外の話題 (物価・ビットコイン・イーサリアムの年内の値段)', '条件 (しきい値と期間) がぴったり同じ選択肢だけ。差 = Polymarket − Kalshi。'];
+  const months = [];
+  for (let d = from.slice(0, 7); d <= to.slice(0, 7); d = pmDayAdd_(d + '-15', 31).slice(0, 7)) months.push(d);
+  const last = {};
+  months.forEach(function (mo) { (pmLoadJson_('cmp2-' + mo + '.json').rows || []).forEach(function (r) { const d = pmJstDay_(Date.parse(r.t)); if (d >= from && d <= to) last[d + '|' + r.k + '|' + r.d] = r; }); });
+  const ja = {};
+  CMP_TOPICS.forEach(function (t) { ja[t.k] = t.ja; });
+  const rows = [];
+  Object.keys(last).sort().forEach(function (k) { const r = last[k], d = k.split('|')[0];
+    Object.keys(r.b).forEach(function (b) { const x = r.b[b]; rows.push([d, ja[r.k] || r.k, r.d, cmp2KeyJa_(b), pmP_(x[0]), pmP_(x[1]), x[0] != null && x[1] != null ? Math.round((x[0] - x[1]) * 100) + 'pt' : '-']); }); });
+  lines.push(rows.length ? pmMdTable_(['日付', '話題', '期間', '選択肢', 'Polymarket', 'Kalshi', '差'], rows) : '(この期間の記録はありません)');
+  lines.push('');
+  return lines;
 }
 
 // =====================================================================
@@ -4484,6 +4764,227 @@ function okxReportLines_(from) {
 }
 
 // =====================================================================
+//  CME のビットコイン・イーサ先物の建玉 (CFTC の週報「Traders in Financial Futures」先物だけ・キー不要)
+//    確かめた API (2026-11): https://publicreporting.cftc.gov/resource/gpe5-46if.json (Socrata。値はすべて文字列、0 や空の欄は省かれることがある)
+//      cftc_contract_market_code: 133741 BITCOIN (5 BTC) / 133742 MICRO BITCOIN (0.1 BTC) / 146021 ETHER CASH SETTLED (50 ETH) / 146022 MICRO ETHER (0.1 ETH)
+//      欄: report_date_as_yyyy_mm_dd・open_interest_all・dealer_positions_long_all/short_all・asset_mgr_positions_long/short・lev_money_positions_long/short・
+//          other_rept_positions_long/short・nonrept_positions_long_all/short_all (枚数)
+//    週報は毎週金曜 (米国時間) に出る火曜時点の数字。12時間ごと (SIDE_JOBS の cot) に1回だけ取りに行き、cot-latest.json に26週分を保存
+//    枚数 × 1枚の大きさ = 枚 → 枚数ではなく BTC・ETH の量にして、標準とマイクロを足す。ドルは Hyperliquid の記録 (hl-YYYY-MM.json) の値段から (無ければ null)
+// =====================================================================
+
+const COT_URL = 'https://publicreporting.cftc.gov/resource/gpe5-46if.json';
+const COT_CONTRACTS = [
+  { code: '133741', g: 'BTC', size: 5,   n: 'BITCOIN (CME・5 BTC)' },
+  { code: '133742', g: 'BTC', size: 0.1, n: 'MICRO BITCOIN (CME・0.1 BTC)' },
+  { code: '146021', g: 'ETH', size: 50,  n: 'ETHER (CME・50 ETH)' },
+  { code: '146022', g: 'ETH', size: 0.1, n: 'MICRO ETHER (CME・0.1 ETH)' },
+];
+const COT_GROUPS = ['BTC', 'ETH'];
+const COT_WEEKS = 26;
+const COT_EVERY = 12 * 3600000;   // 週に1回の数字なので、12時間より新しければ取りに行かない
+const COT_FORCE_MIN = 10 * 60000;  // 「取り直す」でも10分以内なら取りに行かない
+const COT_WHO = { am: '資産運用会社', lev: 'ヘッジファンドなど', dlr: '銀行など' };
+const COT_WHO_LONG = { am: '資産運用会社 (ETF など長く持つ人たち)', lev: 'ヘッジファンドなど (レバレッジをかける人たち)', dlr: '銀行など (取引の仲立ちをする人たち)' };
+let COT_LAST_ERR = null;
+
+function cotCache_() { try { return JSON.parse(pmRead_('cot-latest.json') || 'null'); } catch (e) { return null; } }
+const cotR_ = function (x) { return Math.round(x * 10) / 10; };
+/** 量の書き方: 1.2万 BTC / 850 BTC */
+function cotAmt_(x, unit) {
+  const a = Math.abs(x);
+  const s = a >= 10000 ? (Math.round(a / 1000) / 10) + '万' : cmp2Num_(Math.round(a));
+  return s + ' ' + unit;
+}
+/** 先週からの変化を「越し」の大きさで言う: 買い越し・売り越しが増えた (+) / 減った (−)。向きが変わった時は先週の向きと量 */
+function cotChgJa_(v, c, unit) {
+  if (c == null) return '';
+  const p = cotR_(v - c);
+  if ((p >= 0) !== (v >= 0) && p !== 0) return ' (先週は' + (p >= 0 ? '買い越し ' : '売り越し ') + cotAmt_(p, unit) + ')';
+  const d = cotR_(Math.abs(v) - Math.abs(p));
+  return d === 0 ? ' (先週と同じ)' : ' (先週から ' + (d > 0 ? '+' : '−') + cotAmt_(d, unit) + ')';
+}
+/** CFTC の行 (文字列) → 週ごと・BTC/ETH ごとに BTC・ETH の量へ直して足す */
+function cotParse_(rows) {
+  const by = {};
+  const n = function (r, k) { return Number(r[k]) || 0; };
+  (rows || []).forEach(function (r) {
+    const c = COT_CONTRACTS.filter(function (x) { return x.code === String(r.cftc_contract_market_code || '').trim(); })[0];
+    const d = String(r.report_date_as_yyyy_mm_dd || '').slice(0, 10);
+    if (!c || !/^\d{4}-\d{2}-\d{2}$/.test(d)) return;
+    const g = by[c.g] || (by[c.g] = {});
+    const w = g[d] || (g[d] = { d: d, oi: 0, am: [0, 0], lev: [0, 0], dlr: [0, 0], oth: [0, 0], nonrep: [0, 0], c: [] });
+    if (w.c.indexOf(c.code) >= 0) return;   // 同じ週の同じ契約が2回来たら1回だけ
+    w.c.push(c.code);
+    const s = c.size;
+    w.oi += n(r, 'open_interest_all') * s;
+    w.am[0] += n(r, 'asset_mgr_positions_long') * s; w.am[1] += n(r, 'asset_mgr_positions_short') * s;
+    w.lev[0] += n(r, 'lev_money_positions_long') * s; w.lev[1] += n(r, 'lev_money_positions_short') * s;
+    w.dlr[0] += n(r, 'dealer_positions_long_all') * s; w.dlr[1] += n(r, 'dealer_positions_short_all') * s;
+    w.oth[0] += n(r, 'other_rept_positions_long') * s; w.oth[1] += n(r, 'other_rept_positions_short') * s;
+    w.nonrep[0] += n(r, 'nonrept_positions_long_all') * s; w.nonrep[1] += n(r, 'nonrept_positions_short_all') * s;
+  });
+  const out = {};
+  COT_GROUPS.forEach(function (g) {
+    const std = COT_CONTRACTS.filter(function (c) { return c.g === g && c.size >= 1; })[0].code;
+    out[g] = Object.keys(by[g] || {}).sort().map(function (d) { return by[g][d]; })
+      .filter(function (w) { return w.c.indexOf(std) >= 0; })   // 標準の契約が無い週は使わない (マイクロだけでは比べられない)
+      .slice(-COT_WEEKS).map(function (w) {
+        const f = function (a) { return [cotR_(a[0]), cotR_(a[1])]; };
+        return { d: w.d, oi: cotR_(w.oi), am: f(w.am), lev: f(w.lev), dlr: f(w.dlr), oth: f(w.oth), nonrep: f(w.nonrep), n: w.c.length };
+      });
+  });
+  return out;
+}
+/** その週 (火曜) の値段: Hyperliquid の1時間ごとの記録から、水曜6時 (日本時間) にいちばん近いもの (±12時間)。無ければ null */
+function cotPrice_(g, d, files) {
+  const target = Date.parse(pmDayAdd_(d, 1) + 'T06:00:00+09:00');
+  let best = null, bd = Infinity;
+  [-12, 0, 12].forEach(function (h) {
+    const mo = Utilities.formatDate(new Date(target + h * 3600000), 'Asia/Tokyo', 'yyyy-MM');
+    if (!(mo in files)) { try { files[mo] = pmLoadJson_('hl-' + mo + '.json'); } catch (e) { files[mo] = {}; } }
+  });
+  Object.keys(files).forEach(function (mo) {
+    const f = files[mo] || {};
+    Object.keys(f).forEach(function (k) {
+      const t = Date.parse(k + ':00+09:00'), x = f[k] && f[k][g];
+      if (!x || !(Number(x[2]) > 0) || isNaN(t)) return;
+      const dd = Math.abs(t - target);
+      if (dd <= 12 * 3600000 && dd < bd) { bd = dd; best = Number(x[2]); }
+    });
+  });
+  return best;
+}
+/** 週の並びから、最新の週の差し引き・先週からの変化・26週の幅の中の位置・建玉の4週の変化・ドル */
+function cotDerive_(weeks) {
+  if (!weeks.length) return null;
+  const L = weeks[weeks.length - 1], P = weeks.length > 1 ? weeks[weeks.length - 2] : null;
+  const net = function (w, k) { return cotR_(w[k][0] - w[k][1]); };
+  const o = { d: L.d, oi: L.oi, px: L.px != null ? L.px : null, net: {}, chg: {}, rng: {}, prev: P ? P.d : null };
+  ['am', 'lev', 'dlr', 'oth', 'nonrep'].forEach(function (k) {
+    const v = net(L, k), all = weeks.map(function (w) { return net(w, k); });
+    const mn = Math.min.apply(null, all), mx = Math.max.apply(null, all);
+    o.net[k] = v;
+    o.chg[k] = P ? cotR_(v - net(P, k)) : null;
+    o.rng[k] = { min: mn, max: mx, pos: mx > mn ? Math.round((v - mn) / (mx - mn) * 100) / 100 : null, ext: weeks.length >= 4 && mx > mn ? (v >= mx ? 'max' : v <= mn ? 'min' : null) : null, n: weeks.length };
+  });
+  const w4 = weeks.length >= 5 ? weeks[weeks.length - 5] : null;
+  o.oiChg4 = w4 && w4.oi > 0 ? Math.round((L.oi / w4.oi - 1) * 1000) / 10 : null;
+  o.usd = o.px ? { oi: Math.round(L.oi * o.px), am: Math.round(o.net.am * o.px), lev: Math.round(o.net.lev * o.px), dlr: Math.round(o.net.dlr * o.px) } : null;
+  return o;
+}
+/** 読み取り (やさしい日本語・売買のすすめはしない) */
+function cotRead_(g, o) {
+  if (!o) return [];
+  const out = [], u = g;
+  ['am', 'lev', 'dlr'].forEach(function (k) {
+    const v = o.net[k], c = o.chg[k];
+    let s = COT_WHO_LONG[k] + 'は' + (v >= 0 ? '買い越し ' : '売り越し ') + cotAmt_(v, u) + cotChgJa_(v, c, u);
+    if (k === 'lev' && v < 0) s += ': 多くは ETF を買って先物を売る『価格差取り (ベーシス取引)』と言われ、値下がりへの賭けとは限りません';
+    out.push(s);
+  });
+  ['am', 'lev', 'dlr'].forEach(function (k) {
+    const r = o.rng[k], v = o.net[k];
+    if (!r.ext) return;
+    const big = (r.ext === 'max') === (v >= 0);
+    out.push(COT_WHO[k] + 'の' + (v >= 0 ? '買い越し' : '売り越し') + 'は、この半年 (' + r.n + '週) でいちばん' + (big ? '大きく' : '小さく') + 'なりました');
+  });
+  const lr = o.rng.lev;
+  if (o.net.lev < 0 && lr.pos != null && !lr.ext) out.push('ヘッジファンドなどの売り越しの大きさは、この半年 (' + lr.n + '週) の幅の中で ' + Math.round((1 - lr.pos) * 100) + '% の位置です (100% = いちばん大きい)');
+  if (o.oiChg4 != null) out.push('建玉 (まだ決済されていない先物の合計) は ' + cotAmt_(o.oi, u) + (o.usd ? ' (約' + pmMoneyJa_(o.usd.oi) + ')' : '') + ' で、4週間前より ' + (o.oiChg4 >= 0 ? '+' : '−') + Math.abs(o.oiChg4) + '%' + (Math.abs(o.oiChg4) >= 15 ? (o.oiChg4 > 0 ? ' (先物にお金が集まっています)' : ' (先物から手じまいが進んでいます)') : ''));
+  return out;
+}
+/** 取り直し (12時間より新しければ取りに行かない。force でも10分以内なら同じ)。落ちたら前回のまま errors に理由 (前回も無ければ投げる) */
+function cotData_(force) {
+  COT_LAST_ERR = null;
+  const prev = cotCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? COT_FORCE_MIN : COT_EVERY)) return prev;
+  let rows;
+  try {
+    const where = "cftc_contract_market_code in(" + COT_CONTRACTS.map(function (c) { return "'" + c.code + "'"; }).join(',') + ")";
+    const sel = 'cftc_contract_market_code,report_date_as_yyyy_mm_dd,open_interest_all,dealer_positions_long_all,dealer_positions_short_all,asset_mgr_positions_long,asset_mgr_positions_short,'
+      + 'lev_money_positions_long,lev_money_positions_short,other_rept_positions_long,other_rept_positions_short,nonrept_positions_long_all,nonrept_positions_short_all';
+    rows = JSON.parse(macroFetchText_(COT_URL + '?$select=' + encodeURIComponent(sel) + '&$where=' + encodeURIComponent(where)
+      + '&$order=' + encodeURIComponent('report_date_as_yyyy_mm_dd DESC') + '&$limit=' + (COT_CONTRACTS.length * (COT_WEEKS + 4))));
+    if (!Array.isArray(rows) || !rows.length) throw new Error('CFTC の週報が空でした');
+  } catch (e) {
+    COT_LAST_ERR = 'CFTC の週報を取得できませんでした: ' + String(e && e.message || e).slice(0, 120);
+    if (!prev) throw new Error(COT_LAST_ERR);
+    prev.errors = [COT_LAST_ERR];
+    prev.errAt = now;
+    pmWrite_('cot-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
+    return prev;
+  }
+  const weeks = cotParse_(rows), files = {}, oldPx = {};
+  COT_GROUPS.forEach(function (g) { ((prev && prev.groups && prev.groups[g] && prev.groups[g].weeks) || []).forEach(function (w) { if (w.px) oldPx[g + w.d] = w.px; }); });
+  const d = { at: now, rep: null, groups: {}, read: {}, errors: [] };
+  COT_GROUPS.forEach(function (g) {
+    const ws = weeks[g] || [];
+    ws.forEach(function (w) { w.px = oldPx[g + w.d] || cotPrice_(g, w.d, files); if (w.px == null) delete w.px; });
+    const last = cotDerive_(ws);
+    d.groups[g] = { weeks: ws, last: last };
+    d.read[g] = cotRead_(g, last);
+    if (last && (!d.rep || last.d > d.rep)) d.rep = last.d;
+    if (!ws.length) d.errors.push(g + ' の行がありませんでした');
+  });
+  if (!d.rep) {
+    COT_LAST_ERR = 'CFTC の週報に CME のビットコイン・イーサの行がありませんでした';
+    if (!prev) throw new Error(COT_LAST_ERR);
+    return prev;
+  }
+  pmWrite_('cot-latest.json', JSON.stringify(d));
+  return d;
+}
+/** 12時間ごと (SIDE_JOBS): 取り直す。取れなかったら投げる (見張りに出る。前回の値は残る) */
+function cotRecord_() {
+  const d = cotData_(false);
+  if (COT_LAST_ERR) throw new Error(COT_LAST_ERR);
+  return d;
+}
+/** 毎朝のまとめ: 新しい週報の後の最初の1回だけ全部。それ以外は1行 */
+function pmCotSection_() {
+  const d = cotCache_();
+  if (!d || !d.rep) return null;
+  const md = Number(d.rep.slice(5, 7)) + '/' + Number(d.rep.slice(8, 10));
+  const done = PropertiesService.getScriptProperties().getProperty('COT_DIGEST_REP');
+  if (done === d.rep) {
+    const t = '(新しい週報はまだありません: 最新 ' + md + ' 時点)';
+    return { text: '■■ CME の建玉 (CFTC 週報)\n・' + t + '\n', html: pmMailHead_('🏛 CME の建玉 (CFTC 週報)') + pmMailRow_(esc(t)), rep: null };
+  }
+  const lines = [], html = [];
+  COT_GROUPS.forEach(function (g) {
+    const o = d.groups[g] && d.groups[g].last;
+    if (!o) return;
+    lines.push('■ ' + (g === 'BTC' ? 'ビットコイン' : 'イーサ') + ' (' + Number(o.d.slice(5, 7)) + '/' + Number(o.d.slice(8, 10)) + ' 時点)');
+    (d.read[g] || []).forEach(function (x) { lines.push('・' + x); });
+    html.push(pmMailSub_((g === 'BTC' ? 'ビットコイン' : 'イーサ') + ' (' + Number(o.d.slice(5, 7)) + '/' + Number(o.d.slice(8, 10)) + ' 時点)'));
+    (d.read[g] || []).forEach(function (x) { html.push(pmMailRow_(esc(x))); });
+  });
+  const note = 'CFTC が毎週金曜に出す、火曜時点の数字です (米国の先物取引所 CME)。';
+  return { text: '■■ CME の建玉 (CFTC 週報)\n' + lines.join('\n') + '\n・' + note + '\n', html: pmMailHead_('🏛 CME の建玉 (CFTC 週報)') + html.join('') + pmMailRow_(esc(note)), rep: d.rep };
+}
+/** AI に渡すレポートの節 */
+function cotReportLines_(from) {
+  const lines = ['## 16. CME のビットコイン・イーサ先物の建玉 (CFTC 週報)'];
+  lines.push('CFTC の「Traders in Financial Futures」(先物だけ)。火曜時点・毎週金曜に発表。標準とマイクロの契約を BTC・ETH の量に直して足したもの。差し引き = 買い − 売り (プラスは買い越し)。');
+  lines.push('資産運用会社 = ETF や年金など / レバレッジ・ファンド = ヘッジファンドなど (ETF の現物買い + 先物の売りの「ベーシス取引」が多いと言われる) / ディーラー = 銀行など。');
+  const d = cotCache_();
+  if (!d || !d.groups) { lines.push('(まだ記録がありません)', ''); return lines; }
+  COT_GROUPS.forEach(function (g) {
+    const ws = (d.groups[g] && d.groups[g].weeks) || [];
+    if (!ws.length) return;
+    const rs = ws.filter(function (w) { return w.d >= pmDayAdd_(from, -21); });
+    const nt = function (a) { return cotR_(a[0] - a[1]); };
+    lines.push('### ' + g);
+    if ((d.read[g] || []).length) lines.push('いまの読み取り: ' + d.read[g].join(' ／ '));
+    lines.push(pmMdTable_(['週 (火曜)', '建玉 (' + g + ')', '資産運用会社', 'レバレッジ・ファンド', 'ディーラー', 'その他の大口', '小口', '値段 (ドル)'],
+      rs.map(function (w) { return [w.d, w.oi, nt(w.am), nt(w.lev), nt(w.dlr), nt(w.oth), nt(w.nonrep), w.px != null ? Math.round(w.px) : '-']; })));
+  });
+  lines.push('');
+  return lines;
+}
+
+// =====================================================================
 //  記録の見張り — それぞれの記録が最後にいつ動いたかを控え、止まっていたら知らせる
 //    HB_<名前> = 最後に成功した時刻 / HBE_<名前> = 最後の失敗 (時刻 + 理由)。成功したら失敗は消す
 // =====================================================================
@@ -4500,6 +5001,8 @@ const HEALTH_JOBS = [
   { k: 'hl2',      n: 'Hyperliquid の金庫・大口・買い戻し', every: '1時間ごと', max: 6 },
   { k: 'cg',       n: '暗号資産の市場全体 (CoinGecko)',   every: '1時間ごと', max: 6 },
   { k: 'okx',      n: '取引所の先物 (OKX)',               every: '1時間ごと', max: 6 },
+  { k: 'cmp2',     n: 'Kalshi との比較 (物価・年内の値段)', every: '1時間ごと', max: 6 },
+  { k: 'cot',      n: 'CME の建玉 (CFTC 週報)',            every: '12時間ごと (発表は毎週金曜)', max: 8 * 24 },
   { k: 'resolve',  n: '決着の取り込み',                    every: '毎日5時',   max: 30 },
   { k: 'daily',    n: '日ごとの要約',                      every: '毎日5時',   max: 30 },
   { k: 'macrolog', n: 'マクロの日誌 (天気図)',             every: '毎日5時',   max: 30 },
@@ -4521,6 +5024,8 @@ const SIDE_JOBS = [
   { k: 'hl2',    fn: hl2Record_,        every: 60 },
   { k: 'cg',     fn: cgRecord_,         every: 60 },    // 中で部分ごとの予定を見る (1回に CoinGecko 2つまで)
   { k: 'okx',    fn: okxRecord_,        every: 60 },
+  { k: 'cmp2',   fn: cmp2Record_,       every: 60 },    // Kalshi との比較 (FOMC 以外。Kalshi 5回 + Polymarket 3回)
+  { k: 'cot',    fn: cotRecord_,        every: 720 },   // CME の建玉 (CFTC の週報。1回に1つ)
 ];
 const SIDE_SLACK = 60000;   // 1分早くても動かす (トリガーの時刻のずれ)
 const SIDE_SECOND_MS = 60000;   // pmAlert の始まりからこれより短ければ、遅れている取得をもう1つ動かす
@@ -4640,7 +5145,7 @@ const NTF_SPEC = {
   health: [true],
   dHl2: [true],   // 毎朝のまとめ: Hyperliquid の金庫・大口・買い戻し
   okx: [true], liqMin: [100, 10, 5000],   // 取引所の先物 (OKX): 片方の清算 (百万ドル以上)
-  dOkx: [true], dCg: [true],   // 毎朝のまとめ: 取引所の先物 (OKX)・暗号資産の市場全体 (CoinGecko)
+  dOkx: [true], dCg: [true], dCot: [true],   // dCot: 毎朝のまとめに CME の建玉 (CFTC 週報。新しい週報の後の最初の1回だけ)   // 毎朝のまとめ: 取引所の先物 (OKX)・暗号資産の市場全体 (CoinGecko)
   dMacro: [true], dFlow: [true], dOpt: [true], dNews: [true], dFund: [true], dUs: [true], dDeals: [true],   // 毎朝のまとめに入れる欄 (マクロ指標の一覧 / お金の流れ)
 };
 function ntfDefaults_() { const o = {}; Object.keys(NTF_SPEC).forEach(function (k) { o[k] = NTF_SPEC[k][0]; }); return o; }

@@ -12,16 +12,17 @@ const { llama2Fetch } = require('./helpers/llama2');
 const { hl2Fetch } = require('./helpers/hl2');
 const { cgFetch } = require('./helpers/cg');
 const { okxFetch } = require('./helpers/okx');
+const { cotFetch } = require('./helpers/cot');
 
 function world() {
   const clock = createClock('2026-11-12T10:00:00+09:00');
   const st = { hlDown: false };
   const ok = o => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(o) });
   const deribit = deribitFetch(clock), news = newsFetch(clock), us = usFetch(clock, { auctions: [] }), l2 = llama2Fetch(clock), h2 = hl2Fetch(clock);   // 不調な入札の通知は出さない
-  const cg = cgFetch(clock), okx = okxFetch(clock, { liq: {} });   // 清算の通知は出さない
+  const cg = cgFetch(clock), okx = okxFetch(clock, { liq: {} }), cot = cotFetch(clock);   // 清算の通知は出さない
   const fetch = (url, params) => {
     if (st.hlDown && /hyperliquid/.test(url)) throw new Error('Hyperliquid 503');
-    const dr = deribit(url) || news(url, params) || us(url) || l2(url) || h2(url, params) || cg(url, params) || okx(url, params); if (dr) return dr;
+    const dr = deribit(url) || news(url, params) || us(url) || l2(url) || h2(url, params) || cg(url, params) || okx(url, params) || cot(url); if (dr) return dr;
     if (/gamma-api\.polymarket\.com\/markets/.test(url)) return ok(Number(new URL(url).searchParams.get('offset')) === 0 ? [{ id: '1', question: 'Q', outcomes: '["Yes","No"]', outcomePrices: '["0.5","0.5"]', volume24hr: 1, closed: false, events: [{ id: 'e', title: 'E', slug: 'e' }] }] : []);
     if (/gamma-api/.test(url)) return ok({ events: [] });
     if (/kalshi/.test(url)) return ok({ events: [] });
@@ -30,7 +31,7 @@ function world() {
   };
   const gas = loadGas({ clock, fetch, props: { MAIL_TO: 'muse@example.com' } });
   gas.ctx.setup();
-  for (let i = 0; i < 7; i++) gas.ctx.pmSideJobs_();   // 定期の取得 (オプション・ニュース・米国・DefiLlama その2・Hyperliquid その2・CoinGecko・OKX) は pmAlert の後に1つずつ動く
+  for (let i = 0; i < 9; i++) gas.ctx.pmSideJobs_();   // 定期の取得 (オプション・ニュース・米国・DefiLlama その2・Hyperliquid その2・CoinGecko・OKX・Kalshi その2・CFTC) は pmAlert の後に1つずつ動く
   return { clock, gas, st };
 }
 const byKey = h => Object.fromEntries(h.jobs.map(j => [j.k, j]));
@@ -96,7 +97,7 @@ test('アプリ: ホームに記録の状態 (正常/止まっている)、設�
     app.doc.querySelector('#gasCheck').click();
     for (let i = 0; i < 4; i++) await app.settle();
     const rows = [...app.doc.querySelectorAll('#gasResult .hc-tbl tbody tr')];
-    assert.equal(rows.length, 18);
+    assert.equal(rows.length, 20);   // HEALTH_JOBS の数 (Kalshi その2・CFTC を足して20)
     assert.match(rows.map(r => r.textContent).join('\n'), /オプション市場.*✅ 動いています/);
     assert.match(rows[0].textContent, /Polymarket の確率・出来高1時間ごと.*✅ 動いています/);
   } finally { app.close(); }
