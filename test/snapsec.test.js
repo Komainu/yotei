@@ -745,3 +745,144 @@ test('アプリ: 設定 (通知・毎朝のまとめ)・記録をAIに渡す (sn
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
+
+/* ---- SEC への名乗り (pmConfig の secContact → Script Property SEC_UA) ---- */
+const MAIL = 'owner.name@example.com';
+const UA_SAVED = 'market-notes/1.0 (personal research) ' + MAIL;
+const KEY = 'himitsu-no-kotoba';
+const secWorld = o => world(Object.assign({ props: { API_SECRET: KEY } }, o));
+const OTHERS = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'snap'];
+/** sec 以外は動いたばかりにして (sec の控えは今ある分のまま)、pmSideJobs_ を1回 */
+const nextJob = w => { const last = JSON.parse(w.gas.props.getProperty('SIDE_LAST') || '{}'); OTHERS.forEach(k => { last[k] = w.clock.now; }); w.gas.props.setProperty('SIDE_LAST', JSON.stringify(last)); return w.gas.ctx.pmSideJobs_(); };
+const healthK = w => w.gas.get({ action: 'health', key: KEY }).health.jobs.find(j => j.k === 'sec');
+
+test('SEC の名乗り: 保存すると SEC_UA が入り、次の取得で User-Agent として SEC に送られる。消すと既定に戻る', () => {
+  const w = secWorld();
+  w.gas.get({ action: 'sec', key: KEY });
+  assert.equal(w.se.ua.every(u => /contact via app owner/.test(u)), true, '最初は既定の名乗り');
+  let r = w.gas.post({ key: KEY, action: 'pmConfig', secContact: '  ' + MAIL + '  ' });
+  assert.equal(r.ok, true);
+  assert.equal(w.gas.props.getProperty('SEC_UA'), UA_SAVED);
+  w.se.ua.length = 0;
+  w.clock.tick(11 * 60000);   // 6時間たっていなくても動く
+  assert.equal(nextJob(w), 'sec');
+  assert.ok(w.se.ua.length > 0, 'SEC の取得が動いた');
+  assert.ok(w.se.ua.every(u => u === UA_SAVED));
+  r = w.gas.post({ key: KEY, action: 'pmConfig', secContact: '' });
+  assert.equal(r.ok, true);
+  assert.equal(r.ai.secUa, false);
+  assert.equal(w.gas.props.getProperty('SEC_UA'), null);
+  w.se.ua.length = 0;
+  w.clock.tick(11 * 60000);
+  assert.equal(nextJob(w), 'sec');
+  assert.ok(w.se.ua.length > 0 && w.se.ua.every(u => /contact via app owner/.test(u)), '既定の名乗りに戻る');
+});
+
+test('SEC の名乗り: メールの形でなければ保存しない・合言葉が要る・ほかの設定だけなら変えない', () => {
+  const w = secWorld();
+  for (const bad of ['abc', 'a@b', 'a b@example.com', 'a@exa mple.com', '<x>@example.com', 'a@example.c', 'x@y.com\nBcc: z@y.com', 'a'.repeat(65) + '@example.com']) {
+    const r = w.gas.post({ key: KEY, action: 'pmConfig', secContact: bad });
+    assert.deepEqual(J(r), { ok: false, error: 'メールアドレスの形にしてください' }, bad);
+  }
+  assert.equal(w.gas.props.getProperty('SEC_UA'), null);
+  let r = w.gas.post({ action: 'pmConfig', secContact: MAIL });
+  assert.equal(r.needKey, true);
+  r = w.gas.post({ key: 'chigau', action: 'pmConfig', secContact: MAIL });
+  assert.equal(r.ok, false);
+  assert.equal(w.gas.props.getProperty('SEC_UA'), null);
+  w.gas.post({ key: KEY, action: 'pmConfig', secContact: MAIL });
+  w.gas.post({ key: KEY, action: 'pmConfig', profile: 'BTC' });
+  assert.equal(w.gas.props.getProperty('SEC_UA'), UA_SAVED, '指定がなければ変えない');
+});
+
+test('SEC の名乗り: 状況は true/false だけ。メールは doGet・見張り・メール・ログのどこにも出ない', () => {
+  const w = secWorld();
+  assert.equal(w.gas.get({ key: KEY }).pm.ai.secUa, false);
+  const r = w.gas.post({ key: KEY, action: 'pmConfig', secContact: MAIL });
+  assert.equal(r.ai.secUa, true);
+  assert.equal(w.gas.get({ key: KEY }).pm.ai.secUa, true);
+  w.gas.ctx.secRecord_();
+  w.se.down.efts = true; w.se.down.subs = true; w.se.world.status = 403;
+  w.clock.tick(7 * H);
+  w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
+  w.gas.ctx.pmAlert();
+  const outs = [w.gas.get({ key: KEY }), w.gas.get({ key: KEY, action: 'sec' }), w.gas.get({ key: KEY, action: 'sec', force: '1' }), w.gas.get({ key: KEY, action: 'health' }),
+    w.gas.get({ key: KEY, action: 'report', days: '7' }), w.gas.get({ action: 'sec' }), r, w.gas.post({ key: KEY, action: 'pmConfig' }), w.gas.mails, w.gas.logs, digest(w.gas),
+    w.gas.ctx.pmHealthText_(w.gas.ctx.pmHealth_()), file(w.gas, 'sec-latest.json')];
+  for (const o of outs) {
+    const s = JSON.stringify(o);
+    assert.ok(!s.includes(MAIL) && !s.includes('owner.name') && !s.includes('personal research'), '名乗りが出ていない');
+  }
+  assert.equal(typeof w.gas.get({ key: KEY }).pm.ai.secUa, 'boolean');
+});
+
+test('SEC の名乗り: 保存した後の最初の pmSideJobs_ で sec が動く (6時間の待ちを飛ばす)。控えの古い取得も取り直す', () => {
+  const w = secWorld();
+  w.gas.ctx.pmSideJobs_();
+  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'snap'];
+  const put = () => w.gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign(Object.fromEntries(others.map(k => [k, w.clock.now])), { sec: w.clock.now })));
+  w.gas.ctx.secRecord_();
+  put();
+  assert.equal(w.gas.ctx.pmSideJobs_(), null, '何もしなければ動かない');
+  w.gas.post({ key: KEY, action: 'pmConfig', secContact: MAIL });
+  assert.equal(JSON.parse(w.gas.props.getProperty('SIDE_LAST')).sec, undefined, 'sec の控えが外れる');
+  w.se.calls.length = 0;
+  assert.equal(w.gas.ctx.pmSideJobs_(), 'sec');
+  assert.ok(w.se.calls.length > 0, '実際に SEC へ取りに行く');
+  assert.equal(w.se.calls[0].ua, UA_SAVED);
+});
+
+test('SEC の名乗り: 健康の文 — 403 で名乗り無しなら入力の案内、名乗りありなら Google のサーバーの可能性。メールは出さない', () => {
+  const w = secWorld({ se: { down: { efts: true, subs: true }, status: 403 } });
+  w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
+  let h = healthK(w);
+  assert.equal(h.st, 'error');
+  assert.match(h.err, /HTTP 403/);
+  assert.ok(h.err.includes('設定の『🏛 SEC への名乗り』にメールアドレスを入れてください'), h.err);
+  w.gas.post({ key: KEY, action: 'pmConfig', secContact: MAIL });
+  w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
+  h = healthK(w);
+  assert.ok(h.err.includes('名乗りを入れても断られています。SEC が Google のサーバーからの接続を受け付けていない可能性があります'), h.err);
+  assert.ok(!h.err.includes('メールアドレスを入れてください'));
+  assert.ok(!h.err.includes('example.com'));
+  const d = w.gas.get({ action: 'sec', key: KEY });
+  assert.match(d.error, /^SEC \(EDGAR\) に接続できません \(HTTP 403\)/);
+});
+
+test('アプリ: SEC への名乗りのカード (設定・CoinGecko の次)。保存で secContact を送り、登録済みと出て、入力欄は空に戻る。端末に残さない。消せる', async () => {
+  const w = secWorld();
+  const app = await openApp({ clock: w.clock, gas: w.gas, fetch: offline, state: { projects: [], settings: { gasUrl: GAS_URL, gasKey: KEY, gasAuto: false }, deleted: {} } });
+  try {
+    const card = app.doc.querySelector('#secUaIn').closest('.set-card');
+    assert.equal(card.querySelector('h3').textContent, '🏛 SEC への名乗り (任意)');
+    assert.match(card.previousElementSibling.querySelector('h3').textContent, /CoinGecko のキー/);
+    assert.match(card.textContent, /SEC \(アメリカの証券取引委員会\) は、自動で届出を読む人に連絡先のメールアドレスを名乗るよう求めています。ここに入れたアドレスは、あなたの Apps Script にだけ保存され、SEC への問い合わせのときだけ送られます。画面には「登録済み」かどうかだけを表示します。/);
+    const inp = app.doc.querySelector('#secUaIn');
+    assert.equal(inp.type, 'email'); assert.equal(inp.getAttribute('autocomplete'), 'email');
+    app.run('switchTab("settings")');
+    for (let i = 0; i < 4; i++) await app.settle();
+    assert.match(app.text('#secUaState'), /未登録/);
+    inp.value = MAIL;
+    app.doc.querySelector('#secUaSave').click();
+    for (let i = 0; i < 4; i++) await app.settle();
+    const sent = app.requests.filter(x => x.init && x.init.body && /secContact/.test(x.init.body)).map(x => JSON.parse(x.init.body));
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].secContact, MAIL);
+    assert.equal(sent[0].key, KEY, '合言葉つき');
+    assert.equal(w.gas.props.getProperty('SEC_UA'), UA_SAVED);
+    assert.match(app.text('#secUaState'), /登録済み/);
+    assert.equal(inp.value, '');
+    assert.ok(!app.doc.body.innerHTML.includes(MAIL), '画面に出さない');
+    assert.ok(!app.win.localStorage.getItem('sakiyomi_v1').includes(MAIL), '端末に残さない');
+    app.doc.querySelector('#secUaClear').click();
+    for (let i = 0; i < 4; i++) await app.settle();
+    assert.equal(w.gas.props.getProperty('SEC_UA'), null);
+    assert.match(app.text('#secUaState'), /未登録/);
+    inp.value = 'bad';
+    app.doc.querySelector('#secUaSave').click();
+    for (let i = 0; i < 4; i++) await app.settle();
+    assert.match(app.text('#secUaResult'), /メールアドレスの形にしてください/);
+    assert.equal(w.gas.props.getProperty('SEC_UA'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});

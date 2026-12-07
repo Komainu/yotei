@@ -933,6 +933,15 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
   </div>
 
   <div class="set-card">
+    <h3>🏛 SEC への名乗り (任意)</h3>
+    <p class="hint" style="margin-top:0">SEC (アメリカの証券取引委員会) は、自動で届出を読む人に連絡先のメールアドレスを名乗るよう求めています。ここに入れたアドレスは、あなたの Apps Script にだけ保存され、SEC への問い合わせのときだけ送られます。画面には「登録済み」かどうかだけを表示します。</p>
+    <div id="secUaState" style="font-size:12.5px; color:var(--muted); margin:8px 0"></div>
+    <label>メールアドレス <span style="color:var(--dim)">(登録済みなら空のまま)</span></label>
+    <input id="secUaIn" type="email" autocomplete="email" placeholder="name@example.com">
+    <div class="row" style="margin-top:12px"><button class="btn primary" id="secUaSave">保存</button><button class="btn" id="secUaClear">消す</button><span id="secUaResult" style="font-size:13px"></span></div>
+  </div>
+
+  <div class="set-card">
     <h3>📧 通知メール</h3>
     <p class="hint" style="margin-top:0">「あなた向け」とウォッチ中の市場の急変、Kalshi とのずれ、先物の異変、毎朝8時のまとめをメールで送ります。MUSE がつながっている Gmail を入れておくと、MUSE が読めます。通知が多い・少ないと感じたら、下の「通知の条件」で調整できます。</p>
     <div id="pmMailState" style="font-size:12.5px; color:var(--muted); margin:8px 0"></div>
@@ -1175,9 +1184,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.17";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.18";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.17";
+const MIN_GAS_VERSION = "2026.12.18";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -2139,6 +2148,7 @@ async function pmAiSettingsLoad(){
       + ` ／ 今日の利用 ${ai.today} / ${ai.max} 回`;
     if(!$("#pmProfile").value) $("#pmProfile").value = ai.profile || "";
     cgKeyRender(ai);
+    secUaRender(ai);
     pmMailRender(d.pm.mail);
   }catch(err){ st.textContent = "確認できません: " + err.message; }
 }
@@ -2164,6 +2174,28 @@ $("#cgKeySave").addEventListener("click", ()=>{
   cgKeySend({ cgKey: k }, "保存しました");
 });
 $("#cgKeyClear").addEventListener("click", ()=>{ if(confirm("CoinGecko のキーを消しますか? (キーなしでも使えます)")) cgKeySend({ cgKeyClear: true }, "消しました"); });
+/* ---- 設定: SEC への名乗り (メールアドレスは端末に残さない。サーバーは登録済みかどうかだけを返す) ---- */
+function secUaRender(ai){
+  const st = $("#secUaState"); if(!st || !ai) return;
+  st.textContent = ai.secUa ? "✅ SEC への名乗り: 登録済み" : "SEC への名乗り: 未登録";
+}
+async function secUaSend(body, okMsg){
+  const r = $("#secUaResult"); r.innerHTML = `<span class="spin"></span>`;
+  try{
+    saveGasSettings();
+    const d = await pmGasPost(Object.assign({ action:"pmConfig" }, body));
+    if(!d || !d.ok) throw new Error((d && d.error) || "保存できませんでした");
+    $("#secUaIn").value = "";
+    secUaRender(d.ai);
+    r.textContent = "✅ " + okMsg; r.style.color = "var(--ok)";
+  }catch(err){ r.textContent = "❌ " + err.message; r.style.color = "var(--danger)"; }
+}
+$("#secUaSave").addEventListener("click", ()=>{
+  const k = $("#secUaIn").value.trim();
+  if(!k){ $("#secUaResult").textContent = "メールアドレスを入れてください"; return; }
+  secUaSend({ secContact: k }, "保存しました (しばらくすると SEC の届出が取れます)");
+});
+$("#secUaClear").addEventListener("click", ()=>{ if(confirm("SEC への名乗りを消しますか?")) secUaSend({ secContact: "" }, "消しました"); });
 /* ---- 通知の条件 ---- */
 let ntfDef = null;
 function ntfRender(n, def){

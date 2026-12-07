@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.17';
+const GAS_VERSION = '2026.12.18';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -751,6 +751,13 @@ function pmConfig_(data) {
     if (!/^[A-Za-z0-9_\-]{8,100}$/.test(k)) return { ok: false, error: 'CoinGecko のキーの形が正しくありません (英数字だけです)' };
     props.setProperty('CG_KEY', k);
   }
+  if (data.secContact != null) {
+    const c = String(data.secContact).trim();
+    if (c && !/^[^\s@<>()]{1,64}@[^\s@<>()]{1,190}\.[a-z]{2,}$/i.test(c)) return { ok: false, error: 'メールアドレスの形にしてください' };
+    if (c) props.setProperty('SEC_UA', 'market-notes/1.0 (personal research) ' + c);
+    else props.deleteProperty('SEC_UA');
+    secDueNow_();
+  }
   if (data.profile != null && String(data.profile).trim()) props.setProperty('PM_PROFILE', String(data.profile).trim().slice(0, 2000));
   if (data.model) props.setProperty('PM_MODEL', String(data.model));
   if (data.mailTo != null) {
@@ -780,11 +787,20 @@ function pmMailStatus_() {
     scheduled: ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'pmAlert'; }),
     notify: ntf_(), notifyDef: ntfDefaults_() };
 }
+/** SEC の名乗りを変えたら、次の10分おきの実行で sec を取り直す (SIDE_LAST から外し、控えの時刻も古くする) */
+function secDueNow_() {
+  const p = PropertiesService.getScriptProperties();
+  try {
+    const last = JSON.parse(p.getProperty('SIDE_LAST') || '{}') || {};
+    if (last.sec) { delete last.sec; p.setProperty('SIDE_LAST', JSON.stringify(last)); }
+  } catch (e) {}
+  try { const c = secCache_(); if (c && c.at) { c.at = 0; pmWrite_('sec-latest.json', JSON.stringify(c)); } } catch (e) {}
+}
 function pmAiStatus_() {
   const props = PropertiesService.getScriptProperties();
   let day = {};
   try { day = JSON.parse(props.getProperty('PM_AI_DAY') || '{}'); } catch (e) {}
-  return { key: !!props.getProperty('GEMINI_KEY'), cgKey: !!props.getProperty('CG_KEY'), profile: pmProfile_(), today: day.d === todayJst_() ? day.n : 0, max: PM_AI_DAY_MAX };
+  return { key: !!props.getProperty('GEMINI_KEY'), cgKey: !!props.getProperty('CG_KEY'), secUa: !!props.getProperty('SEC_UA'), profile: pmProfile_(), today: day.d === todayJst_() ? day.n : 0, max: PM_AI_DAY_MAX };
 }
 
 /** doPost の入口から呼ぶ */
@@ -5749,6 +5765,12 @@ function secUa_() {
   const v = String(PropertiesService.getScriptProperties().getProperty('SEC_UA') || '').replace(/[\r\n]/g, ' ').trim();
   return v ? v.slice(0, 200) : SEC_UA_DEFAULT;
 }
+/** 403 の時の文 (名乗りの中身は出さない。あるかどうかだけ) */
+function secFailMsg_() {
+  return 'SEC (EDGAR) に接続できません (HTTP 403)。' + (PropertiesService.getScriptProperties().getProperty('SEC_UA')
+    ? '名乗りを入れても断られています。SEC が Google のサーバーからの接続を受け付けていない可能性があります'
+    : '設定の『🏛 SEC への名乗り』にメールアドレスを入れてください');
+}
 function secHeaders_() { return { 'User-Agent': secUa_(), Accept: 'application/json' }; }
 /** 届出の種類のやさしい説明 */
 function secFormJa_(form) {
@@ -5868,7 +5890,7 @@ function secData_(force) {
   d.cos = [].concat.apply([], ciks.map(function (c) { return byCik[c] || []; })).sort(secByDate_).slice(0, 200);
   d.req = req;
   if (!okN) {
-    SEC_LAST_ERR = 'SEC (EDGAR) に接続できません (' + firstErr + ')';
+    SEC_LAST_ERR = /^403\b/.test(String(firstErr)) ? secFailMsg_() : 'SEC (EDGAR) に接続できません (' + firstErr + ')';
     if (!prev) throw new Error(SEC_LAST_ERR);
     prev.errors = d.errors; prev.errAt = now;
     pmWrite_('sec-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
