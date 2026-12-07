@@ -354,12 +354,12 @@ test('doGet btcnet・cm・l2: 合言葉が要る', () => {
 
 test('定期の取得と見張り: SIDE_JOBS に btcnet (60分)・cm・l2 (360分)。HEALTH_JOBS に3つ。setup のあと pmAlert を回すと3つとも ok', () => {
   const { gas, clock } = world();
-  assert.deepEqual(J(require('node:vm').runInContext('SIDE_JOBS.slice(-3).map(function (j) { return [j.k, j.every]; })', gas.ctx)), [['btcnet', 60], ['cm', 360], ['l2', 360]]);
+  assert.deepEqual(J(require('node:vm').runInContext('SIDE_JOBS.slice(-5, -2).map(function (j) { return [j.k, j.every]; })', gas.ctx)), [['btcnet', 60], ['cm', 360], ['l2', 360]]);
   const jobs = gas.get({ action: 'health' }).health.jobs, hj = k => jobs.find(j => j.k === k);
   assert.deepEqual([hj('btcnet').n, hj('btcnet').every, hj('cm').n, hj('cm').every, hj('l2').n, hj('l2').every],
     ['ビットコインのネットワーク (mempool.space)', '1時間ごと', 'オンチェーン指標 (Coin Metrics)', '6時間ごと', 'L2 の比較 (growthepie)', '6時間ごと']);
   // ほかが動いたばかりで、cm だけ6時間 (5分前) より前 → cm が動く。5時間前なら動かない
-  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'l2'];
+  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'l2', 'snap', 'sec'];
   const put = ago => gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign(Object.fromEntries(others.map(k => [k, clock.now])), { cm: clock.now - ago })));
   put(5 * H);
   assert.equal(gas.ctx.pmSideJobs_(), null);

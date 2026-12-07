@@ -16,6 +16,8 @@ const { cotFetch } = require('./helpers/cot');
 const { mempoolFetch } = require('./helpers/mempool');
 const { cmFetch } = require('./helpers/coinmetrics');
 const { l2Fetch: gpFetch } = require('./helpers/l2');
+const { snapshotFetch } = require('./helpers/snapshot');
+const { secFetch } = require('./helpers/sec');
 
 function world() {
   const clock = createClock('2026-11-12T10:00:00+09:00');
@@ -23,10 +25,10 @@ function world() {
   const ok = o => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(o) });
   const deribit = deribitFetch(clock), news = newsFetch(clock), us = usFetch(clock, { auctions: [] }), l2 = llama2Fetch(clock), h2 = hl2Fetch(clock);   // 不調な入札の通知は出さない
   const cg = cgFetch(clock), okx = okxFetch(clock, { liq: {} }), cot = cotFetch(clock);
-  const mp = mempoolFetch(clock), cmf = cmFetch(clock), gp = gpFetch(clock);   // オンチェーン (手数料は低いので通知は出さない)   // 清算の通知は出さない
+  const mp = mempoolFetch(clock), cmf = cmFetch(clock), gp = gpFetch(clock), sn = snapshotFetch(clock), se = secFetch(clock);   // ガバナンス投票・SEC の届出 (初めての回は覚えるだけなので通知は出さない)・オンチェーン (手数料は低いので通知は出さない)   // 清算の通知は出さない
   const fetch = (url, params) => {
     if (st.hlDown && /hyperliquid/.test(url)) throw new Error('Hyperliquid 503');
-    const dr = deribit(url) || news(url, params) || us(url) || l2(url) || h2(url, params) || cg(url, params) || okx(url, params) || cot(url) || mp(url) || cmf(url) || gp(url, params); if (dr) return dr;
+    const dr = deribit(url) || news(url, params) || us(url) || l2(url) || h2(url, params) || cg(url, params) || okx(url, params) || cot(url) || mp(url) || cmf(url) || gp(url, params) || sn(url, params) || se(url, params); if (dr) return dr;
     if (/gamma-api\.polymarket\.com\/markets/.test(url)) return ok(Number(new URL(url).searchParams.get('offset')) === 0 ? [{ id: '1', question: 'Q', outcomes: '["Yes","No"]', outcomePrices: '["0.5","0.5"]', volume24hr: 1, closed: false, events: [{ id: 'e', title: 'E', slug: 'e' }] }] : []);
     if (/gamma-api/.test(url)) return ok({ events: [] });
     if (/kalshi/.test(url)) return ok({ events: [] });
@@ -101,7 +103,7 @@ test('アプリ: ホームに記録の状態 (正常/止まっている)、設�
     app.doc.querySelector('#gasCheck').click();
     for (let i = 0; i < 4; i++) await app.settle();
     const rows = [...app.doc.querySelectorAll('#gasResult .hc-tbl tbody tr')];
-    assert.equal(rows.length, 23);   // HEALTH_JOBS の数 (Kalshi その2・CFTC を足して20、オンチェーンの3つで23)
+    assert.equal(rows.length, 25);   // HEALTH_JOBS の数 (Kalshi その2・CFTC を足して20、オンチェーンの3つで23、ガバナンス投票・SEC の届出で25)
     assert.match(rows.map(r => r.textContent).join('\n'), /オプション市場.*✅ 動いています/);
     assert.match(rows[0].textContent, /Polymarket の確率・出来高1時間ごと.*✅ 動いています/);
   } finally { app.close(); }

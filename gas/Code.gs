@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.16';
+const GAS_VERSION = '2026.12.17';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -205,6 +205,16 @@ function doGetInner_(e) {
     let d = null, err = null;
     try { d = l2Data_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
     return json({ ok: !!d, version: GAS_VERSION, error: err || L2_LAST_ERR, l2: d });
+  }
+  if (action === 'snap') {
+    let d = null, err = null;
+    try { d = snapData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || SNAP_LAST_ERR, snap: d, spaces: snapSpaces_() });
+  }
+  if (action === 'sec') {
+    let d = null, err = null;
+    try { d = secData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || SEC_LAST_ERR, sec: d, ciks: secCiks_() });
   }
   if (action === 'news') {
     const days = Math.max(1, Math.min(NEWS_LATEST_DAYS, Number(e.parameter.days) || 3));
@@ -791,6 +801,8 @@ function pmDoPost_(data) {
     return { ok: true, watch: coins };
   }
   if (data.action === 'pmHlWallets') return hl2SaveWallets_(data);
+  if (data.action === 'pmSnapSpaces') return snapSaveSpaces_(data);
+  if (data.action === 'pmSecCiks') return secSaveCiks_(data);
   return { ok: false, error: '不明な操作です' };
 }
 
@@ -1111,11 +1123,13 @@ function pmDigestMain_() {
     const day = Utilities.formatDate(new Date(), 'Asia/Tokyo', 'M月d日');
     let mac = null;
     try { mac = pmMacroSection_(); } catch (e) { Logger.log('天気図をまとめに入れられません: ' + e); }
-    let ml = null, flow = null, optS = null, newsS = null, usS = null, deals = null, hl2S = null, fundS = null, okxS = null, cgS = null, cmpS = null, cotS = null, chS = null;
+    let ml = null, flow = null, optS = null, newsS = null, usS = null, deals = null, hl2S = null, fundS = null, okxS = null, cgS = null, cmpS = null, cotS = null, chS = null, snapS = null, secS = null;
     if (ntf_().kalshi) { try { cmpS = pmCmpSection_(); } catch (e) { Logger.log('Kalshi とのずれをまとめに入れられません: ' + e); } }
     if (ntf_().dCot) { try { cotS = pmCotSection_(); } catch (e) { Logger.log('CME の建玉 (CFTC) をまとめに入れられません: ' + e); } }
     if (ntf_().dChain) { try { chS = pmChainSection_(); } catch (e) { Logger.log('オンチェーンをまとめに入れられません: ' + e); } }
     if (ntf_().dNews) { try { newsS = pmNewsSection_(); } catch (e) { Logger.log('ニュースをまとめに入れられません: ' + e); } }
+    if (ntf_().dSnap) { try { snapS = pmSnapSection_(); } catch (e) { Logger.log('ガバナンス投票をまとめに入れられません: ' + e); } }
+    if (ntf_().dSec) { try { secS = pmSecSection_(); } catch (e) { Logger.log('SEC の届出をまとめに入れられません: ' + e); } }
     if (ntf_().dFund) { try { fundS = pmFundSection_(); } catch (e) { Logger.log('資金調達をまとめに入れられません: ' + e); } }
     if (ntf_().dHl2) { try { hl2S = pmHl2Section_(); } catch (e) { Logger.log('Hyperliquid の金庫・大口をまとめに入れられません: ' + e); } }
     if (ntf_().dOkx) { try { okxS = pmOkxSection_(); } catch (e) { Logger.log('取引所の先物 (OKX) をまとめに入れられません: ' + e); } }
@@ -1131,7 +1145,7 @@ function pmDigestMain_() {
       + sec('ウォッチ中の市場', watch, 'ウォッチ中の市場はありません (アプリで ☆ を押すと入ります)') + '\n'
       + sec('新しく出てきた市場', fresh, 'ありませんでした') + '\n'
       + (cmpS ? cmpS.text + '\n' : '')
-      + (newsS ? newsS.text + '\n' : '') + (fundS ? fundS.text + '\n' : '')
+      + (newsS ? newsS.text + '\n' : '') + (fundS ? fundS.text + '\n' : '') + (snapS ? snapS.text + '\n' : '') + (secS ? secS.text + '\n' : '')
       + (ml ? ml.text + '\n' : '') + (usS ? usS.text + '\n' : '') + (hl2S ? hl2S.text + '\n' : '') + (okxS ? okxS.text + '\n' : '') + (cotS ? cotS.text + '\n' : '') + (chS ? chS.text + '\n' : '') + (cgS ? cgS.text + '\n' : '') + (optS ? optS.text + '\n' : '') + (flow ? flow.text + '\n' : '') + (deals ? deals.text + '\n' : '')
       + '■ 記録の状況\n・台帳 ' + st.markets + '件 ／ 決着済み ' + st.resolved + '件' + (st.since ? ' ／ ' + st.since + ' から記録中' : '') + (st.error ? '\n・⚠ ' + st.error : '') + pmHealthLine_() + '\n\n'
       + '※ ポリマーケット記録アプリが毎朝' + PM_DIGEST_HOUR + '時に送っています。売買はしていません。';
@@ -1147,7 +1161,7 @@ function pmDigestMain_() {
       to: to, subject: '【ポリマーケット】' + day + 'のまとめ' + (mac ? ' ' + mac.sky[1] + mac.sky[2] : '') + (movers.length ? ' — 大きな動き' + movers.length + '件' : ''), body: text,
       htmlBody: pmMailHtml_('🗞 ' + day + ' のまとめ', (mac ? '<tr><td style="padding:6px 0 2px;font-weight:700;font-size:15px">🌐 相場の天気図</td></tr>' + mac.html : '') + h('📈 24時間で大きく動いた市場', movers, '大きな動きはありませんでした')
         + h('⭐ ウォッチ中の市場', watch, 'ウォッチ中の市場はありません') + h('🆕 新しく出てきた市場', fresh, 'ありませんでした')
-        + (cmpS ? cmpS.html : '') + (newsS ? newsS.html : '') + (fundS ? fundS.html : '') + (ml ? ml.html : '') + (usS ? usS.html : '') + (hl2S ? hl2S.html : '') + (okxS ? okxS.html : '') + (cotS ? cotS.html : '') + (chS ? chS.html : '') + (cgS ? cgS.html : '') + (optS ? optS.html : '') + (flow ? flow.html : '') + (deals ? deals.html : '')),
+        + (cmpS ? cmpS.html : '') + (newsS ? newsS.html : '') + (fundS ? fundS.html : '') + (snapS ? snapS.html : '') + (secS ? secS.html : '') + (ml ? ml.html : '') + (usS ? usS.html : '') + (hl2S ? hl2S.html : '') + (okxS ? okxS.html : '') + (cotS ? cotS.html : '') + (chS ? chS.html : '') + (cgS ? cgS.html : '') + (optS ? optS.html : '') + (flow ? flow.html : '') + (deals ? deals.html : '')),
     });
     props.setProperty('PM_DIGEST_LAST', new Date().toISOString());
     if (cotS && cotS.rep) props.setProperty('COT_DIGEST_REP', cotS.rep);   // この週報はまとめに入れた (次からは1行だけ)
@@ -1756,7 +1770,7 @@ const pmP_ = function (p) { return p == null || isNaN(p) ? '-' : (Math.round(p *
  */
 function pmReport_(opt) {
   const days = Math.max(1, Math.min(365, Number(opt.days) || 30));
-  const parts = Array.isArray(opt.parts) && opt.parts.length ? opt.parts : ['macro', 'watch', 'alerts', 'resolve', 'kalshi', 'hl', 'llama', 'opt', 'news', 'us', 'deals', 'hl2', 'fund', 'cg', 'okx', 'cot', 'chain'];
+  const parts = Array.isArray(opt.parts) && opt.parts.length ? opt.parts : ['macro', 'watch', 'alerts', 'resolve', 'kalshi', 'hl', 'llama', 'opt', 'news', 'us', 'deals', 'hl2', 'fund', 'cg', 'okx', 'cot', 'chain', 'snap', 'sec'];
   const to = pmJstDay_(Date.now()), from = pmDayAdd_(to, -days);
   const cat = pmLoadCatalog_();
   const ja = pmLoadJson_('tr.json');
@@ -1927,6 +1941,8 @@ function pmReport_(opt) {
   if (parts.indexOf('okx') >= 0) { try { okxReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 15. 取引所の先物 (OKX)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('cot') >= 0) { try { cotReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 16. CME のビットコイン・イーサ先物の建玉 (CFTC 週報)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('chain') >= 0) { try { chainReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 17. オンチェーン (ビットコインのネットワーク・指標・L2)', '(読み出せませんでした: ' + e + ')', ''); } }
+  if (parts.indexOf('snap') >= 0) { try { snapReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 18. ガバナンス投票 (Snapshot)', '(読み出せませんでした: ' + e + ')', ''); } }
+  if (parts.indexOf('sec') >= 0) { try { secReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 19. SEC の届出 (EDGAR)', '(読み出せませんでした: ' + e + ')', ''); } }
   if (parts.indexOf('fund') >= 0) { try { fundReportLines_(from).forEach(function (l) { lines.push(l); }); } catch (e) { lines.push('## 13. 資金調達 (ニュースから)', '(読み出せませんでした: ' + e + ')', ''); } }
   const text = lines.join('\n');
   return { ok: true, text: text, chars: text.length, from: from, to: to };
@@ -5451,6 +5467,505 @@ function chainReportLines_(from) {
 }
 
 // =====================================================================
+//  ガバナンス投票 (Snapshot) と SEC の届出 (EDGAR)
+//    (A) Snapshot の GraphQL (https://hub.snapshot.org/graphql・キー不要)。POST {query, variables}。提案の本文 (body) は頼まない・保存しない
+//    (B) SEC EDGAR の全文検索 (efts.sec.gov) と会社ごとの届出の一覧 (data.sec.gov/submissions)。SEC は名乗り (User-Agent) を求める
+// =====================================================================
+const SNAP_API = 'https://hub.snapshot.org/graphql';
+/** 見張るスペースの初期値。aave.eth は確かめた時 (2026-12) に空だったので aavedao.eth にした。無いスペースは取得の時に missing に分ける */
+const SNAP_DEFAULT = ['aavedao.eth', 'uniswapgovernance.eth', 'arbitrumfoundation.eth', 'opcollective.eth', 'ens.eth', 'lido-snapshot.eth', 'gmx.eth',
+  'balancer.eth', 'curve.eth', 'safe.eth', 'hop.eth', 'cow.eth', 'starknet.eth', 'eigenlayer.eth'];
+const SNAP_RE = /^[a-z0-9.\-]{2,64}$/;
+const SNAP_MAX = 30;
+const SNAP_TTL = 170 * 60000;          // 3時間ごと (定期の取得 180分) より少し短く
+const SNAP_RECENT_D = 14;              // 最近終わった投票は14日分
+const SNAP_AI_MAX = 20;                // 1回に和訳する題の数 (Gemini 1回)
+const SNAP_AI_RESERVE = 30;            // 1日の Gemini の残りがこれ以下なら和訳しない (ニュースの分を残す)
+const SNAP_SENT_KEEP = 45 * 86400000;
+const SNAP_MONEY = ['トークン配布', '手数料', 'トレジャリー'];
+const SNAP_TAGS = [
+  ['トークン配布', /\b(airdrops?|distributions?|distribute[sd]?|emissions?|incentives?|rewards?|allocations?|vesting|unlocks?)\b/i],
+  ['手数料', /\b(fees?|fee[- ]switch|revenue[- ]share|protocol revenue)\b/i],
+  ['トレジャリー', /\b(treasury|treasuries|grants?|buybacks?|buy[- ]backs?|burns?|budgets?|reserves?|funding)\b/i],
+  ['パラメータ変更', /\b(parameters?|params?|risk|listings?|list|onboard(ing)?|upgrades?|delegates?|delegation|caps?|ltv|collateral|interest rates?|oracles?|migrat(e|ion)|deploy(ment)?s?|config(uration)?)\b/i],
+];
+let SNAP_LAST_ERR = null;
+
+function snapCache_() { try { return JSON.parse(pmRead_('snap-latest.json') || 'null'); } catch (e) { return null; } }
+/** 見張るスペース (Script Property SNAP_SPACES。無ければ初期値) */
+function snapSpaces_() {
+  let v = null;
+  try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty('SNAP_SPACES') || 'null'); } catch (e) {}
+  return Array.isArray(v) ? v.filter(function (s) { return typeof s === 'string' && SNAP_RE.test(s); }).slice(0, SNAP_MAX) : SNAP_DEFAULT.slice();
+}
+/** アプリから: 形の違うものが1つでもあれば何も保存しない。重なりは1つ・30まで */
+function snapSaveSpaces_(data) {
+  const raw = Array.isArray(data.spaces) ? data.spaces : null;
+  if (!raw) return { ok: false, error: 'スペースの一覧がありません' };
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const s = String(raw[i] == null ? '' : raw[i]).trim().toLowerCase();
+    if (!SNAP_RE.test(s)) return { ok: false, error: 'スペースの名前は英小文字・数字・「.」「-」の2〜64文字です (例: aavedao.eth): ' + String(raw[i]).slice(0, 70) };
+    if (out.indexOf(s) < 0) out.push(s);
+  }
+  if (out.length > SNAP_MAX) return { ok: false, error: '見張れるスペースは' + SNAP_MAX + 'までです' };
+  PropertiesService.getScriptProperties().setProperty('SNAP_SPACES', JSON.stringify(out));
+  return { ok: true, spaces: out };
+}
+/** GraphQL を POST で1回 (失敗・errors は投げる) */
+function snapGql_(query, variables) {
+  const txt = macroFetchText_(SNAP_API, { method: 'post', contentType: 'application/json', headers: { Accept: 'application/json' },
+    payload: JSON.stringify({ query: query, variables: variables || {} }) });
+  const j = JSON.parse(txt);
+  if (!j || (j.errors && j.errors.length) || !j.data) throw new Error('Snapshot の応答がおかしいです' + (j && j.errors && j.errors[0] ? ': ' + String(j.errors[0].message).slice(0, 80) : ''));
+  return j.data;
+}
+/** 題からの分類 (英語の言葉の決まり。当てはまらなければ「その他」) */
+function snapTags_(title) {
+  const t = String(title || ''), out = [];
+  SNAP_TAGS.forEach(function (x) { if (x[1].test(t)) out.push(x[0]); });
+  return out.length ? out : ['その他'];
+}
+function snapUrl_(sp, id, link) {
+  if (typeof link === 'string' && /^https:\/\/(snapshot\.box|snapshot\.org|v1\.snapshot\.box)\//.test(link)) return link;
+  return 'https://snapshot.box/#/s:' + encodeURIComponent(sp) + '/proposal/' + encodeURIComponent(id);
+}
+/** GraphQL の提案 → 小さい形 (本文は使わない) */
+function snapRow_(p) {
+  if (!p || typeof p.id !== 'string' || !p.space || typeof p.space.id !== 'string') return null;
+  const num = function (x) { const v = Number(x); return x == null || !isFinite(v) ? 0 : v; };
+  const ch = (Array.isArray(p.choices) ? p.choices : []).slice(0, 6).map(function (c) { return String(c).slice(0, 60); });
+  const sc = (Array.isArray(p.scores) ? p.scores : []).slice(0, 6).map(function (x) { return Math.round(num(x) * 100) / 100; });
+  return { id: p.id.slice(0, 100), sp: p.space.id, spn: String(p.space.name || p.space.id).slice(0, 60), t: String(p.title || '').replace(/\s+/g, ' ').trim().slice(0, 200),
+    ch: ch, sc: sc, tot: Math.round(num(p.scores_total) * 100) / 100, votes: num(p.votes), q: num(p.quorum), st: String(p.state || ''),
+    start: num(p.start) * 1000, end: num(p.end) * 1000, url: snapUrl_(p.space.id, p.id, p.link), tags: snapTags_(p.title) };
+}
+/** いちばん票の多い選択肢 → { c, pct } (票が無ければ null) */
+function snapLead_(r) {
+  if (!r || !r.tot || !r.sc || !r.sc.length) return null;
+  let b = 0;
+  r.sc.forEach(function (v, i) { if (v > r.sc[b]) b = i; });
+  return { c: r.ch[b] || '?', pct: Math.round(r.sc[b] / r.tot * 1000) / 10 };
+}
+function snapLeft_(ms) {
+  const h = ms / 3600000;
+  return h < 1 ? 'あと' + Math.max(1, Math.round(ms / 60000)) + '分' : h < 48 ? 'あと' + Math.round(h) + '時間' : 'あと' + Math.round(h / 24) + '日';
+}
+function snapPrompt_() {
+  return 'あなたは DAO のガバナンス投票 (Snapshot) の提案の題を、日本語に訳す係です。専門家でない人が読みます。\n'
+    + '入力は JSON 配列 [{"i":番号,"sp":"団体の名前","t":"提案の題 (英語)"}]。題しかありません。\n'
+    + '出力は JSON 配列 [{"i":番号,"ja":"日本語の題 (60字以内)","sum":"何を決める投票かの一行の説明 (50字以内)"}] だけにしてください。\n'
+    + 'ルール:\n'
+    + '・題に書いてあることだけから書く。題に無い数字や結果を作らない。分からないところは「〜に関する提案」とする\n'
+    + '・AIP-123 や [ARFC] のような番号・印は残してよい。団体名・トークン名は英字のまま\n'
+    + '・投票をすすめたり、賛成・反対を書いたりしない';
+}
+/** 未訳の題を和訳 (1回 SNAP_AI_MAX まで・並び順 = 投票中・これから・終わったもの)。tr = snap-tr.json の中身 (書き換える) */
+function snapTranslate_(rows, tr) {
+  const props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('GEMINI_KEY')) return { n: 0, skip: 'nokey' };
+  if (pmAiDayLeft_() <= SNAP_AI_RESERVE) return { n: 0, skip: 'budget' };
+  const todo = rows.filter(function (r) { return !tr[r.id]; }).slice(0, SNAP_AI_MAX);
+  if (!todo.length) return { n: 0 };
+  const out = pmGemini_(snapPrompt_(), todo.map(function (r, i) { return { i: i, sp: r.spn, t: r.t }; }), 4096);
+  let n = 0;
+  (Array.isArray(out) ? out : []).forEach(function (o) {
+    const r = todo[Number(o && o.i)];
+    if (!r || !o.ja) return;
+    tr[r.id] = { ja: String(o.ja).replace(/\s+/g, ' ').slice(0, 120), sum: o.sum ? String(o.sum).replace(/\s+/g, ' ').slice(0, 100) : '', t: Date.now() };
+    n++;
+  });
+  return { n: n };
+}
+/** 取り直し (GraphQL 2回: スペースの確認・提案)。落ちたら前回のまま errors に名前。全部落ちて前回も無い時だけ投げる */
+function snapData_(force) {
+  SNAP_LAST_ERR = null;
+  const prev = snapCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : SNAP_TTL)) return prev;
+  const ids = snapSpaces_();
+  const d = { at: now, active: [], recent: [], upcoming: [], spaces: [], missing: [], errors: [], read: [] };
+  let firstErr = null;
+  // ① スペースの確認 (無い名前は missing へ)
+  let names = null;
+  try {
+    const j = snapGql_('query S($ids: [String]) { spaces(first: 50, where: { id_in: $ids }) { id name } }', { ids: ids });
+    names = {};
+    (j.spaces || []).forEach(function (s) { if (s && typeof s.id === 'string') names[s.id] = String(s.name || s.id).slice(0, 60); });
+  } catch (e) { d.errors.push('スペースの確認'); firstErr = String(e && e.message || e).slice(0, 100); Logger.log('Snapshot のスペースを確かめられません: ' + e); }
+  const use = names ? ids.filter(function (s) { return names[s]; }) : ids;
+  d.spaces = use.map(function (s) { return { id: s, n: names ? names[s] : s }; });
+  d.missing = names ? ids.filter(function (s) { return !names[s]; }) : ((prev && prev.missing) || []);
+  // ② 提案 (投票中・これから・14日以内に終わったもの)。本文 (body) は頼まない
+  let rows = null;
+  if (use.length) {
+    try {
+      const j = snapGql_('query P($sp: [String], $since: Int) { proposals(first: 200, skip: 0, where: { space_in: $sp, end_gt: $since }, orderBy: "end", orderDirection: desc) '
+        + '{ id title choices start end state scores scores_total votes quorum link space { id name } } }', { sp: use, since: Math.floor((now - SNAP_RECENT_D * 86400000) / 1000) });
+      rows = (j.proposals || []).map(snapRow_).filter(Boolean);
+    } catch (e) { d.errors.push('投票の一覧'); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('Snapshot の提案を取得できません: ' + e); }
+  } else rows = [];
+  if (!rows) {
+    SNAP_LAST_ERR = 'Snapshot に接続できません (' + firstErr + ')';
+    if (!prev) throw new Error(SNAP_LAST_ERR);
+    prev.errors = d.errors; prev.errAt = now;
+    pmWrite_('snap-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
+    return prev;
+  }
+  // 和訳 (題だけ。id ごとに snap-tr.json に控える)
+  let tr = {};
+  try { tr = pmLoadJson_('snap-tr.json'); } catch (e) { tr = {}; }
+  const order = rows.filter(function (r) { return r.st === 'active'; }).sort(function (a, b) { return a.end - b.end; }).concat(rows.filter(function (r) { return r.st === 'pending'; }), rows.filter(function (r) { return r.st !== 'active' && r.st !== 'pending'; }));
+  try {
+    const t = snapTranslate_(order, tr);
+    if (t.n) {
+      const keep = {}, cut = now - 60 * 86400000;
+      Object.keys(tr).forEach(function (k) { if ((tr[k].t || now) >= cut) keep[k] = tr[k]; });
+      pmWrite_('snap-tr.json', JSON.stringify(keep));
+    }
+    if (t.skip === 'budget') d.aiSkip = 1;
+  } catch (e) { d.aiErr = String(e).slice(0, 120); Logger.log('投票の題の和訳に失敗: ' + e); }
+  rows.forEach(function (r) { const x = tr[r.id]; if (x && x.ja) { r.ja = x.ja; if (x.sum) r.sum = x.sum; } });
+  const recentCut = now - SNAP_RECENT_D * 86400000;
+  d.active = rows.filter(function (r) { return r.st === 'active'; }).sort(function (a, b) { return a.end - b.end; });
+  d.upcoming = rows.filter(function (r) { return r.st === 'pending'; }).sort(function (a, b) { return a.start - b.start; });
+  d.recent = rows.filter(function (r) { return r.st === 'closed' && r.end >= recentCut; }).sort(function (a, b) { return b.end - a.end; }).slice(0, 80);
+  d.read = snapRead_(d, now);
+  pmWrite_('snap-latest.json', JSON.stringify(d));
+  return d;
+}
+/** 読み取りの文 */
+function snapRead_(d, now) {
+  const out = [];
+  const money = d.active.filter(function (r) { return r.tags.some(function (t) { return SNAP_MONEY.indexOf(t) >= 0; }); });
+  out.push('見張っている ' + d.spaces.length + 'の団体で、いま投票中の提案が ' + d.active.length + '件、これから始まるものが ' + d.upcoming.length + '件あります');
+  d.active.filter(function (r) { return r.end - now <= 48 * 3600000; }).slice(0, 3).forEach(function (r) {
+    const l = snapLead_(r);
+    out.push(r.spn + ':「' + (r.ja || r.t) + '」は' + snapLeft_(r.end - now) + 'で締め切り。' + (l ? 'いまは「' + l.c + '」が ' + l.pct + '% で多い' : 'まだ票がありません'));
+  });
+  if (money.length) out.push('お金に関わる提案 (トークン配布・手数料・トレジャリー) が ' + money.length + '件 投票中です');
+  if ((d.missing || []).length) out.push('見つからなかったスペース: ' + d.missing.join('、') + ' (名前が変わったか、なくなった可能性があります)');
+  return out;
+}
+function snapRecord_() {
+  const d = snapData_(false);
+  if (SNAP_LAST_ERR) throw new Error(SNAP_LAST_ERR);
+  snapAlert_(d);
+  return d;
+}
+/** 新しく投票が始まった提案 (お金に関わるもの。snapAll なら全部) → 1通。1件につき1回。初めての回は覚えるだけ */
+function snapAlert_(d) {
+  const props = PropertiesService.getScriptProperties(), now = Date.now();
+  if (!d || !Array.isArray(d.active)) return 0;
+  const raw = props.getProperty('SNAP_SENT');
+  let seen = {};
+  try { seen = JSON.parse(raw || '{}') || {}; } catch (e) {}
+  const fresh = d.active.filter(function (r) { return !seen[r.id]; });
+  d.active.forEach(function (r) { if (!seen[r.id]) seen[r.id] = now; });
+  Object.keys(seen).forEach(function (k) { if (now - seen[k] > SNAP_SENT_KEEP) delete seen[k]; });
+  props.setProperty('SNAP_SENT', JSON.stringify(seen));
+  if (raw == null) return 0;   // 初めての回: 今ある投票は覚えるだけ
+  const to = pmMailTo_(), NT = ntf_();
+  if (!to || !pmMailOn_('PM_ALERT_ON') || !NT.snap) return 0;
+  const hits = fresh.filter(function (r) { return NT.snapAll || r.tags.some(function (t) { return SNAP_MONEY.indexOf(t) >= 0; }); }).slice(0, 10);
+  if (!hits.length) return 0;
+  const line = function (r) {
+    const l = snapLead_(r);
+    return '・[' + r.spn + '] ' + (r.ja || r.t) + (r.ja ? '\n  原文: ' + r.t : '') + (r.sum ? '\n  ' + r.sum : '')
+      + '\n  分類: ' + r.tags.join('・') + ' ／ 締め切り ' + Utilities.formatDate(new Date(r.end), 'Asia/Tokyo', 'M/d HH:mm') + ' (' + snapLeft_(r.end - now) + ')'
+      + (l ? ' ／ いま「' + l.c + '」' + l.pct + '%' : '') + '\n  ' + r.url;
+  };
+  MailApp.sendEmail({ to: to, subject: '【ポリマーケット】ガバナンス投票: ' + hits[0].spn + ' ' + (hits[0].ja || hits[0].t).slice(0, 50) + (hits.length > 1 ? ' ほか' + (hits.length - 1) + '件' : ''),
+    body: '見張っている団体で、新しい投票が始まりました (' + Utilities.formatDate(new Date(now), 'Asia/Tokyo', 'M/d HH:mm') + ')。\n\n' + hits.map(line).join('\n\n')
+      + '\n\n※ 日本語の題と説明は AI が題だけから書いたもので、間違いがあり得ます。中身は Snapshot のページで確かめてください。ポリマーケット記録アプリからの自動通知です。投票や売買はしていません。',
+    htmlBody: pmMailHtml_('🗳 ガバナンス投票', hits.map(function (r) {
+      const l = snapLead_(r);
+      return pmMailRow_('<b>' + esc(r.ja || r.t) + '</b> <span style="color:#6b7280;font-size:12px">[' + esc(r.spn) + '] ' + esc(r.tags.join('・')) + '</span>'
+        + '<div style="font-size:12px;color:#6b7280">' + esc(snapLeft_(r.end - now)) + (l ? ' ・ いま「' + esc(l.c) + '」' + l.pct + '%' : '') + ' ・ <a href="' + esc(r.url) + '">Snapshot で見る</a></div>', r.sum || (r.ja ? r.t : ''));
+    }).join('')) });
+  return hits.length;
+}
+/** 毎朝のまとめの欄 (投票中もこれからも無ければ出さない) */
+function pmSnapSection_() {
+  const d = snapCache_();
+  if (!d || !Array.isArray(d.active) || (!d.active.length && !(d.upcoming || []).length)) return null;
+  const now = Date.now(), lines = [], html = [];
+  const row = function (x, sub) { lines.push('・' + x + (sub ? '\n  ' + sub : '')); html.push(pmMailRow_(esc(x), sub || '')); };
+  (d.read || []).forEach(function (x) { row(x); });
+  d.active.slice(0, 8).forEach(function (r) {
+    const l = snapLead_(r);
+    row('[' + r.spn + '] ' + (r.ja || r.t) + ' (' + snapLeft_(r.end - now) + (l ? '・「' + l.c + '」' + l.pct + '%' : '') + ')', r.url);
+  });
+  return { text: '■■ ガバナンス投票 (Snapshot)\n' + lines.join('\n') + '\n', html: pmMailHead_('🗳 ガバナンス投票 (Snapshot)') + html.join('') };
+}
+/** AI に渡すレポートの節 (parts snap) */
+function snapReportLines_(from) {
+  const lines = ['## 18. ガバナンス投票 (Snapshot)'];
+  const d = snapCache_();
+  if (!d) { lines.push('(まだ記録がありません)', ''); return lines; }
+  lines.push('DAO の投票。票は投票の重み (トークンの量など) の合計。日本語の題は AI が題だけから訳したもの。');
+  if ((d.read || []).length) lines.push('いまの読み取り: ' + d.read.join(' ／ '));
+  const fromT = Date.parse(from + 'T00:00:00+09:00');
+  const list = d.active.concat(d.upcoming, d.recent.filter(function (r) { return r.end >= fromT; }));
+  lines.push(list.length ? pmMdTable_(['団体', '題', '状態', '締め切り', '多い選択肢', '投票数', '分類'], list.map(function (r) {
+    const l = snapLead_(r);
+    return [r.spn, (r.ja ? r.ja + ' (' + r.t + ')' : r.t).replace(/\|/g, '/'), r.st, Utilities.formatDate(new Date(r.end), 'Asia/Tokyo', 'yyyy-MM-dd HH:mm'),
+      l ? (l.c + ' ' + l.pct + '%').replace(/\|/g, '/') : '-', r.votes, r.tags.join('・')];
+  })) : '(この期間の投票はありません)');
+  lines.push('');
+  return lines;
+}
+
+// ---------- (B) SEC の届出 (EDGAR) ----------
+const SEC_EFTS = 'https://efts.sec.gov/LATEST/search-index';
+const SEC_SUBS = 'https://data.sec.gov/submissions/CIK';
+/** SEC は自動の取得に名乗り (User-Agent に連絡先) を求める。コードにはメールアドレスを書かないので、Script Property SEC_UA で上書きできる */
+const SEC_UA_DEFAULT = 'market-notes/1.0 (personal research; contact via app owner)';
+const SEC_DAYS = 30;
+const SEC_TTL = 350 * 60000;           // 6時間ごと (定期の取得 360分) より少し短く
+const SEC_MAX_REQ = 12;                // 1回の取得で SEC に送る数 (1秒に10回の上限よりずっと少ない)
+const SEC_SLEEP = 250;
+const SEC_CIK_MAX = 30;
+const SEC_SENT_KEEP = 60 * 86400000;
+/** ETF の申請の全文検索 (root_forms で絞る。S-1 で S-1/A も入る)。19b-4 (取引所の規則変更) は EDGAR の全文検索に無いので頼まない */
+const SEC_ETF_FORMS = 'S-1,N-1A,8-A12B,424B1,424B2,424B3,424B4,424B5';
+const SEC_ETF_Q = [
+  { k: 'BTC', q: 'bitcoin' },
+  { k: 'ETH', q: 'ether OR ethereum' },
+  { k: 'SOL', q: 'solana' },
+  { k: 'XRP', q: 'XRP' },
+  { k: 'その他', q: 'litecoin OR dogecoin OR hyperliquid OR staking OR "digital asset" OR crypto' },
+];
+/** 見張る会社 (CIK は 2026-12 に EDGAR で確かめた)。Bullish は確かめられなかったので入れていない */
+const SEC_CIKS_DEFAULT = [
+  { c: '1679788', n: 'Coinbase (COIN)' }, { c: '1050446', n: 'Strategy (MSTR)' }, { c: '1876042', n: 'Circle (CRCL)' }, { c: '1783879', n: 'Robinhood (HOOD)' },
+  { c: '1859392', n: 'Galaxy Digital (GLXY)' }, { c: '2055592', n: 'Gemini (GEMI)' }, { c: '1507605', n: 'MARA (MARA)' }, { c: '1167419', n: 'Riot Platforms (RIOT)' },
+];
+/** 会社の届出のうち見るもの (Form 4 などは多すぎるので見ない) */
+const SEC_CO_FORMS = /^(8-K|8-K\/A|10-Q|10-Q\/A|10-K|10-K\/A|S-1|S-1\/A|424B[1-8]|SC 13[DG](\/A)?|SCHEDULE 13[DG](\/A)?)$/;
+let SEC_LAST_ERR = null;
+
+function secCache_() { try { return JSON.parse(pmRead_('sec-latest.json') || 'null'); } catch (e) { return null; } }
+function secUa_() {
+  const v = String(PropertiesService.getScriptProperties().getProperty('SEC_UA') || '').replace(/[\r\n]/g, ' ').trim();
+  return v ? v.slice(0, 200) : SEC_UA_DEFAULT;
+}
+function secHeaders_() { return { 'User-Agent': secUa_(), Accept: 'application/json' }; }
+/** 届出の種類のやさしい説明 */
+function secFormJa_(form) {
+  const f = String(form || '').toUpperCase();
+  if (f === 'S-1') return '新規上場・ETF の申請書';
+  if (f === 'S-1/A') return '申請書の修正';
+  if (/^8-K/.test(f)) return '重要な出来事の報告';
+  if (/^10-Q/.test(f)) return '四半期報告';
+  if (/^10-K/.test(f)) return '年次報告';
+  if (/^424B/.test(f)) return '募集の条件の確定 (上場直前のことが多い)';
+  if (f === '8-A12B') return '取引所への上場登録 (上場がかなり近い合図)';
+  if (/^19B-4/.test(f)) return '取引所の規則変更の申請 (ETF 承認の手続き)';
+  if (/^(SC|SCHEDULE) 13[DG]/.test(f)) return '大株主の保有報告';
+  if (/^N-1A/.test(f)) return '投資信託 (ETF) の登録届出書';
+  return '';
+}
+function secNear_(form) { return /^(8-A12B|424B)/i.test(String(form || '')); }
+/** 名前が暗号資産の ETF らしいか (S-1 の通知に使う) */
+function secIsCryptoEtf_(name) {
+  const n = String(name || '');
+  return /\b(ETF|Trust|Fund)\b/i.test(n)
+    && /\b(bitcoin|ether|ethereum|solana|xrp|litecoin|dogecoin|doge|hyperliquid|crypto|digital assets?|staked|staking|chainlink|avalanche|cardano|polkadot|sui|near|zcash|bnb|tron|aptos|injective|hbar|stellar|btc|eth|sol)\b/i.test(n);
+}
+function secCiks_() {
+  let v = null;
+  try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty('SEC_CIKS') || 'null'); } catch (e) {}
+  if (!Array.isArray(v)) return SEC_CIKS_DEFAULT.map(function (x) { return x.c; });
+  return v.map(String).filter(function (c) { return /^\d{1,10}$/.test(c); }).slice(0, SEC_CIK_MAX);
+}
+function secCikName_(c) { const x = SEC_CIKS_DEFAULT.filter(function (y) { return y.c === c; })[0]; return x ? x.n : ''; }
+/** アプリから: 数字だけ (先頭の0は外す)。形の違うものが1つでもあれば何も保存しない。重なりは1つ・30まで */
+function secSaveCiks_(data) {
+  const raw = Array.isArray(data.ciks) ? data.ciks : null;
+  if (!raw) return { ok: false, error: 'CIK の一覧がありません' };
+  const out = [];
+  for (let i = 0; i < raw.length; i++) {
+    const s = String(raw[i] == null ? '' : raw[i]).trim();
+    if (!/^\d{1,10}$/.test(s) || !Number(s)) return { ok: false, error: 'CIK は数字だけ (10桁まで) です: ' + s.slice(0, 20) };
+    const c = String(Number(s));
+    if (out.indexOf(c) < 0) out.push(c);
+  }
+  if (out.length > SEC_CIK_MAX) return { ok: false, error: '見張れる会社は' + SEC_CIK_MAX + 'までです' };
+  PropertiesService.getScriptProperties().setProperty('SEC_CIKS', JSON.stringify(out));
+  return { ok: true, ciks: out };
+}
+function secIndexUrl_(cik, adsh) {
+  return 'https://www.sec.gov/Archives/edgar/data/' + String(Number(cik)) + '/' + String(adsh).replace(/-/g, '') + '/' + adsh + '-index.htm';
+}
+function secName_(s) { return String(s || '').replace(/\s*\(CIK \d+\)\s*$/, '').replace(/\s+/g, ' ').trim().slice(0, 100); }
+const secByDate_ = function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : 0; };
+/** 取り直し。ETF の全文検索 (5回) と会社 (残りの回数で、前に取ってから長いものから)。落ちた部分は前回のまま errors に名前 */
+function secData_(force) {
+  SEC_LAST_ERR = null;
+  const prev = secCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : SEC_TTL)) return prev;
+  const p = prev || {};
+  const d = { at: now, etf: [], cos: [], coAt: Object.assign({}, p.coAt || {}), coName: Object.assign({}, p.coName || {}), ciks: [], errors: [], read: [] };
+  const end = pmJstDay_(now), start = pmDayAdd_(end, -SEC_DAYS);
+  let req = 0, okN = 0, firstErr = null;
+  const get = function (url) {
+    if (req) Utilities.sleep(SEC_SLEEP);
+    req++;
+    return JSON.parse(macroFetchText_(url, { headers: secHeaders_() }));
+  };
+  // ① ETF の申請 (同じ届出 (受付番号) は1つに。言葉が複数なら「BTC・ETH」)
+  const etf = {};
+  let etfOk = 0;
+  SEC_ETF_Q.forEach(function (g) {
+    try {
+      const j = get(SEC_EFTS + '?q=' + encodeURIComponent(g.q) + '&forms=' + encodeURIComponent(SEC_ETF_FORMS) + '&dateRange=custom&startdt=' + start + '&enddt=' + end);
+      const hits = j && j.hits && Array.isArray(j.hits.hits) ? j.hits.hits : null;
+      if (!hits) throw new Error('全文検索の形が違います');
+      hits.forEach(function (h) {
+        const s = h && h._source;
+        if (!s || typeof s.adsh !== 'string' || !/^\d{10}-\d{2}-\d{6}$/.test(s.adsh)) return;
+        const cik = String((s.ciks || [])[0] || '').replace(/^0+/, '');
+        if (!/^\d{1,10}$/.test(cik)) return;
+        const x = etf[s.adsh];
+        if (x) { if (x.q.split('・').indexOf(g.k) < 0) x.q += '・' + g.k; return; }
+        etf[s.adsh] = { d: String(s.file_date || '').slice(0, 10), form: String(s.form || (s.root_forms || [])[0] || '').slice(0, 20), name: secName_((s.display_names || [])[0]),
+          cik: cik, q: g.k, url: secIndexUrl_(cik, s.adsh), adsh: s.adsh };
+      });
+      etfOk++; okN++;
+    } catch (e) { if (d.errors.indexOf('ETF の検索') < 0) d.errors.push('ETF の検索'); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('SEC の全文検索 (' + g.k + ') に失敗: ' + e); }
+  });
+  d.etf = Object.keys(etf).map(function (k) { return etf[k]; });
+  if (etfOk < SEC_ETF_Q.length) (p.etf || []).forEach(function (x) { if (!etf[x.adsh] && x.d >= start) d.etf.push(x); });   // 落ちた検索の分は前回のまま
+  d.etf = d.etf.sort(secByDate_).slice(0, 150);
+  // ② 見張っている会社 (残りの回数・前に取ってから長いものから)
+  const ciks = secCiks_();
+  const byCik = {};
+  (p.cos || []).forEach(function (x) { if (ciks.indexOf(x.cik) >= 0 && x.d >= start) (byCik[x.cik] = byCik[x.cik] || []).push(x); });
+  const todo = ciks.slice().sort(function (a, b) { return (Number(d.coAt[a]) || 0) - (Number(d.coAt[b]) || 0); }).slice(0, Math.max(0, SEC_MAX_REQ - req));
+  let coFail = 0;
+  todo.forEach(function (c) {
+    try {
+      const j = get(SEC_SUBS + ('0000000000' + c).slice(-10) + '.json');
+      const r = j && j.filings && j.filings.recent;
+      if (!r || !Array.isArray(r.accessionNumber)) throw new Error('届出の一覧の形が違います');
+      const nm = (String(j.name || '').slice(0, 80) + (Array.isArray(j.tickers) && j.tickers[0] ? ' (' + String(j.tickers[0]).slice(0, 10) + ')' : '')).trim();
+      if (nm) d.coName[c] = nm;
+      const out = [];
+      for (let i = 0; i < r.accessionNumber.length && out.length < 40; i++) {
+        const dt = String((r.filingDate || [])[i] || ''), form = String((r.form || [])[i] || ''), adsh = String(r.accessionNumber[i]);
+        if (dt < start || !SEC_CO_FORMS.test(form) || !/^\d{10}-\d{2}-\d{6}$/.test(adsh)) continue;
+        out.push({ d: dt, form: form, name: d.coName[c] || secCikName_(c) || ('CIK ' + c), cik: c, url: secIndexUrl_(c, adsh), adsh: adsh,
+          desc: String((r.primaryDocDescription || [])[i] || '').slice(0, 80) });
+      }
+      byCik[c] = out;
+      d.coAt[c] = now; okN++;
+    } catch (e) { coFail++; if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('SEC の届出の一覧 (CIK ' + c + ') に失敗: ' + e); }
+  });
+  if (coFail) d.errors.push('会社の届出 (' + coFail + '社)');
+  Object.keys(d.coAt).forEach(function (c) { if (ciks.indexOf(c) < 0) delete d.coAt[c]; });
+  Object.keys(d.coName).forEach(function (c) { if (ciks.indexOf(c) < 0) delete d.coName[c]; });
+  d.ciks = ciks.map(function (c) { return { cik: c, n: d.coName[c] || secCikName_(c) || ('CIK ' + c) }; });
+  d.cos = [].concat.apply([], ciks.map(function (c) { return byCik[c] || []; })).sort(secByDate_).slice(0, 200);
+  d.req = req;
+  if (!okN) {
+    SEC_LAST_ERR = 'SEC (EDGAR) に接続できません (' + firstErr + ')';
+    if (!prev) throw new Error(SEC_LAST_ERR);
+    prev.errors = d.errors; prev.errAt = now;
+    pmWrite_('sec-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
+    return prev;
+  }
+  d.read = secRead_(d, now);
+  pmWrite_('sec-latest.json', JSON.stringify(d));
+  return d;
+}
+function secMd_(ymd) { return Number(String(ymd).slice(5, 7)) + '/' + Number(String(ymd).slice(8, 10)); }
+function secFormShort_(form) { return secFormJa_(form).replace(/ \(.*\)$/, ''); }
+/** 読み取りの文 */
+function secRead_(d, now) {
+  const out = [], today = pmJstDay_(now), wk = pmDayAdd_(today, -7), two = pmDayAdd_(today, -14);
+  const week = d.etf.filter(function (x) { return x.d >= wk; });
+  const cnt = {};
+  week.forEach(function (x) { x.q.split('・').forEach(function (k) { cnt[k] = (cnt[k] || 0) + 1; }); });
+  const keys = SEC_ETF_Q.map(function (g) { return g.k; }).filter(function (k) { return cnt[k]; });
+  out.push(week.length ? 'この1週間の暗号資産の ETF に関わる届出は ' + week.length + '件 (' + keys.map(function (k) { return k + ' ' + cnt[k] + '件'; }).join('・') + ')' : 'この1週間、暗号資産の ETF に関わる届出はありませんでした');
+  d.etf.filter(function (x) { return x.d >= two && secNear_(x.form); }).slice(0, 3).forEach(function (x) {
+    out.push('上場が近い合図: ' + x.name + ' が ' + x.form + ' (' + secFormShort_(x.form) + ') を出しました (' + secMd_(x.d) + ')');
+  });
+  const s1 = d.etf.filter(function (x) { return x.d >= wk && x.form === 'S-1' && secIsCryptoEtf_(x.name); });
+  if (s1.length) out.push('新しい ETF の申請 (S-1): ' + s1.slice(0, 4).map(function (x) { return x.name; }).join('、') + (s1.length > 4 ? ' ほか' + (s1.length - 4) + '件' : ''));
+  const seen = {};
+  d.cos.filter(function (x) { return x.d >= two && /^(8-K|10-Q|10-K|S-1|424B)/.test(x.form); }).forEach(function (x) {
+    if (seen[x.cik] || Object.keys(seen).length >= 4) return;
+    seen[x.cik] = 1;
+    out.push(x.name + ': ' + x.form + ' ' + secFormShort_(x.form) + ' (' + secMd_(x.d) + ')');
+  });
+  return out;
+}
+function secRecord_() {
+  const d = secData_(false);
+  if (SEC_LAST_ERR) throw new Error(SEC_LAST_ERR);
+  secAlert_(d);
+  return d;
+}
+/** 通知: ETF の 8-A12B・424B (上場が近い)、初めて見る暗号資産の ETF の S-1。会社の 8-K は sec8k の時だけ。1件1回。初めての回は覚えるだけ */
+function secAlert_(d) {
+  const props = PropertiesService.getScriptProperties(), now = Date.now();
+  if (!d || !Array.isArray(d.etf)) return 0;
+  const raw = props.getProperty('SEC_SENT');
+  let st = {};
+  try { st = JSON.parse(raw || '{}') || {}; } catch (e) {}
+  const seen = st.a || {}, s1 = st.s1 || {};
+  const NT = ntf_(), hits = [];
+  d.etf.forEach(function (x) {
+    if (seen[x.adsh]) return;
+    if (secNear_(x.form)) hits.push(x);
+    else if (x.form === 'S-1' && secIsCryptoEtf_(x.name) && !s1[x.cik]) hits.push(x);
+  });
+  if (NT.sec8k) (d.cos || []).forEach(function (x) { if (!seen[x.adsh] && /^8-K/.test(x.form)) hits.push(x); });
+  d.etf.concat(d.cos || []).forEach(function (x) { if (!seen[x.adsh]) seen[x.adsh] = now; if (x.form === 'S-1' && secIsCryptoEtf_(x.name) && !s1[x.cik]) s1[x.cik] = now; });
+  Object.keys(seen).forEach(function (k) { if (now - seen[k] > SEC_SENT_KEEP) delete seen[k]; });
+  props.setProperty('SEC_SENT', JSON.stringify({ a: seen, s1: s1 }));
+  if (raw == null) return 0;   // 初めての回: 今ある届出は覚えるだけ
+  const to = pmMailTo_();
+  if (!to || !pmMailOn_('PM_ALERT_ON') || !NT.sec || !hits.length) return 0;
+  const list = hits.slice(0, 10);
+  const why = function (x) { return secNear_(x.form) ? '上場が近い合図' : x.form === 'S-1' ? '新しい ETF の申請' : '見張っている会社'; };
+  MailApp.sendEmail({ to: to, subject: '【ポリマーケット】SEC の届出: ' + list[0].name.slice(0, 50) + ' ' + list[0].form + (list.length > 1 ? ' ほか' + (list.length - 1) + '件' : ''),
+    body: 'SEC (米国の証券の監督官庁) に新しい届出がありました。\n\n' + list.map(function (x) {
+      return '・' + why(x) + ': ' + x.name + '\n  ' + x.form + ' = ' + secFormJa_(x.form) + ' ／ ' + x.d + (x.q ? ' ／ 言葉: ' + x.q : '') + '\n  ' + x.url;
+    }).join('\n\n') + '\n\n※ 届出は手続きの書類で、承認や上場が決まったという意味ではありません。ポリマーケット記録アプリからの自動通知です。売買はしていません。',
+    htmlBody: pmMailHtml_('🏛 SEC の届出', list.map(function (x) {
+      return pmMailRow_('<b>' + esc(x.name) + '</b> <span style="color:#6b7280;font-size:12px">' + esc(x.form) + ' ・ ' + esc(x.d) + '</span>'
+        + '<div style="font-size:12px;color:#6b7280">' + esc(why(x)) + ' ・ <a href="' + esc(x.url) + '">EDGAR で見る</a></div>', x.form + ' = ' + secFormJa_(x.form));
+    }).join('')) });
+  return list.length;
+}
+/** 毎朝のまとめの欄 */
+function pmSecSection_() {
+  const d = secCache_();
+  if (!d || !Array.isArray(d.etf)) return null;
+  const lines = [], html = [], two = pmDayAdd_(pmJstDay_(Date.now()), -2);
+  const row = function (x, sub) { lines.push('・' + x + (sub ? '\n  ' + sub : '')); html.push(pmMailRow_(esc(x), sub || '')); };
+  (d.read || []).forEach(function (x) { row(x); });
+  d.etf.concat(d.cos || []).filter(function (x) { return x.d >= two; }).sort(secByDate_).slice(0, 8).forEach(function (x) { row(x.d + ' ' + x.name + ' — ' + x.form + ' ' + secFormJa_(x.form), x.url); });
+  return { text: '■■ SEC の届出\n' + lines.join('\n') + '\n', html: pmMailHead_('🏛 SEC の届出') + html.join('') };
+}
+/** AI に渡すレポートの節 (parts sec) */
+function secReportLines_(from) {
+  const lines = ['## 19. SEC の届出 (EDGAR)'];
+  const d = secCache_();
+  if (!d) { lines.push('(まだ記録がありません)', ''); return lines; }
+  lines.push('暗号資産の ETF に関わる届出 (全文検索で言葉が合ったもの・直近30日) と、見張っている会社の届出。S-1 = 申請書、8-A12B = 取引所への上場登録、424B = 募集の条件の確定、8-K = 重要な出来事の報告。19b-4 は EDGAR の全文検索に無いので入っていない。');
+  if ((d.read || []).length) lines.push('いまの読み取り: ' + d.read.join(' ／ '));
+  const t = function (list) { return pmMdTable_(['日付', '届出', '意味', '出した人', '言葉'], list.map(function (x) { return [x.d, x.form, secFormJa_(x.form), x.name.replace(/\|/g, '/'), x.q || '-']; })); };
+  const e = d.etf.filter(function (x) { return x.d >= from; }), c = (d.cos || []).filter(function (x) { return x.d >= from; });
+  lines.push('### ETF の申請', e.length ? t(e.slice(0, 60)) : '(この期間はありません)');
+  lines.push('### 見張っている会社', c.length ? t(c.slice(0, 60)) : '(この期間はありません)');
+  lines.push('');
+  return lines;
+}
+
+// =====================================================================
 //  記録の見張り — それぞれの記録が最後にいつ動いたかを控え、止まっていたら知らせる
 //    HB_<名前> = 最後に成功した時刻 / HBE_<名前> = 最後の失敗 (時刻 + 理由)。成功したら失敗は消す
 // =====================================================================
@@ -5472,6 +5987,8 @@ const HEALTH_JOBS = [
   { k: 'btcnet',   n: 'ビットコインのネットワーク (mempool.space)', every: '1時間ごと', max: 6 },
   { k: 'cm',       n: 'オンチェーン指標 (Coin Metrics)',    every: '6時間ごと', max: 24 },
   { k: 'l2',       n: 'L2 の比較 (growthepie)',             every: '6時間ごと', max: 24 },
+  { k: 'snap',     n: 'ガバナンス投票 (Snapshot)',          every: '3時間ごと', max: 12 },
+  { k: 'sec',      n: 'SEC の届出 (EDGAR)',                 every: '6時間ごと', max: 24 },
   { k: 'resolve',  n: '決着の取り込み',                    every: '毎日5時',   max: 30 },
   { k: 'daily',    n: '日ごとの要約',                      every: '毎日5時',   max: 30 },
   { k: 'macrolog', n: 'マクロの日誌 (天気図)',             every: '毎日5時',   max: 30 },
@@ -5498,6 +6015,8 @@ const SIDE_JOBS = [
   { k: 'btcnet', fn: btcnetRecord_,     every: 60 },    // ビットコインのネットワーク (mempool.space 5回。手数料の通知)
   { k: 'cm',     fn: cmRecord_,         every: 360 },   // オンチェーン指標 (Coin Metrics。日ごとの数字なので6時間)
   { k: 'l2',     fn: l2Record_,         every: 360 },   // L2 の比較 (growthepie。大きいファイル1つ・6時間)
+  { k: 'snap',   fn: snapRecord_,       every: 180 },   // ガバナンス投票 (Snapshot の GraphQL 2回・題の和訳は Gemini 1回まで)
+  { k: 'sec',    fn: secRecord_,        every: 360 },   // SEC の届出 (EDGAR 12回まで・あいだ0.25秒)
 ];
 const SIDE_SLACK = 60000;   // 1分早くても動かす (トリガーの時刻のずれ)
 const SIDE_SECOND_MS = 60000;   // pmAlert の始まりからこれより短ければ、遅れている取得をもう1つ動かす
@@ -5618,6 +6137,8 @@ const NTF_SPEC = {
   dHl2: [true],   // 毎朝のまとめ: Hyperliquid の金庫・大口・買い戻し
   okx: [true], liqMin: [100, 10, 5000],   // 取引所の先物 (OKX): 片方の清算 (百万ドル以上)
   btcfee: [true], feeHi: [50, 5, 1000],   // ビットコインの送金手数料 (速い) がこれ以上 (sat/vB)。12時間に1回
+  snap: [true], snapAll: [false], dSnap: [true],   // ガバナンス投票: 新しく始まったお金に関わる投票 (snapAll = 全部) を知らせる・毎朝のまとめ
+  sec: [true], sec8k: [false], dSec: [true],   // SEC の届出: ETF の 8-A12B・424B・初めての S-1 (sec8k = 見張っている会社の 8-K も)・毎朝のまとめ
   dChain: [true],   // 毎朝のまとめ: オンチェーン (ビットコインのネットワーク・指標・L2)
   dOkx: [true], dCg: [true], dCot: [true],   // dCot: 毎朝のまとめに CME の建玉 (CFTC 週報。新しい週報の後の最初の1回だけ)   // 毎朝のまとめ: 取引所の先物 (OKX)・暗号資産の市場全体 (CoinGecko)
   dMacro: [true], dFlow: [true], dOpt: [true], dNews: [true], dFund: [true], dUs: [true], dDeals: [true],   // 毎朝のまとめに入れる欄 (マクロ指標の一覧 / お金の流れ)

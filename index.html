@@ -570,6 +570,34 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 .l2-tbl tr.l2-eth td{background:var(--card2)}
 .l2-tbl tbody tr{cursor:default}
 @media (max-width:420px){ .l2-tbl th:nth-child(n+6), .l2-tbl td:nth-child(n+6){display:none} }
+/* ガバナンス投票 (Snapshot)・SEC の届出 (ニュースタブの上) */
+.sx-box{background:var(--card); border:1px solid var(--border); border-radius:var(--radius); padding:10px 14px; margin-bottom:12px; min-width:0}
+.sx-box > summary{cursor:pointer; font-weight:700; font-size:14.5px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center}
+.sx-box .chips{margin:8px 0 4px}
+.sx-read{margin:6px 0 8px; padding-left:18px; font-size:13px; color:var(--text)}
+.sx-read li{margin:2px 0}
+.sx-h{font-size:13px; margin:12px 0 6px; color:var(--muted)}
+.sx-set{margin-top:10px; border-top:1px dashed var(--border); padding-top:8px}
+.sx-set summary{cursor:pointer; font-size:13px; color:var(--muted)}
+.sx-items{display:flex; flex-wrap:wrap; gap:6px; margin:8px 0}
+.sx-item{font-size:12px; padding:2px 4px 2px 10px; border-radius:99px; background:var(--card2); color:var(--text); display:inline-flex; align-items:center; gap:4px; max-width:100%; overflow-wrap:anywhere}
+.sx-item.sx-miss{background:var(--tint-warn); color:var(--warn)}
+.sx-x{border:0; background:transparent; color:var(--muted); cursor:pointer; font-size:12px; padding:2px 6px}
+.sx-form{display:flex; gap:6px; flex-wrap:wrap}
+.sx-form input{flex:1 1 160px; min-width:0}
+.sn-row .sn-soon{color:var(--warn); font-weight:700}
+.pm-tag.sn-money{background:var(--tint-accent); color:var(--accent); font-weight:700}
+.sn-lead{display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; font-size:13px; margin-top:6px}
+.sn-bar{display:inline-block; flex:1 1 120px; min-width:80px; height:6px; border-radius:99px; background:var(--card2); overflow:hidden; vertical-align:middle}
+.sn-bar i{display:block; height:100%; background:var(--accent)}
+.sn-q{display:inline-flex; align-items:center; gap:6px}
+.sn-qbar{flex:0 0 60px; min-width:60px}
+.sn-qbar i{background:var(--ok)}
+.se-row{display:grid; grid-template-columns:42px minmax(0,1fr); gap:2px 8px; padding:7px 0; border-bottom:1px solid var(--border); font-size:13px}
+.se-row .se-d{color:var(--muted); grid-row:span 2}
+.se-row .se-ja{color:var(--muted); font-size:12px}
+.se-row .se-n{overflow-wrap:anywhere}
+.se-row.se-near .se-f b{color:var(--warn)}
 </style>
 </head>
 <body>
@@ -614,6 +642,37 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
     <span id="nwInfo" class="pm-info" style="margin-left:auto"></span>
     <button class="btn small" data-ai-report="1">🤖 記録</button>
     <button class="btn small" id="nwReload" title="最新にする">↻</button>
+  </div>
+  <div id="sxArea">
+  <details class="sx-box" id="snBox" open>
+    <summary>🗳 ガバナンス投票 (Snapshot) <span id="snInfo" class="pm-info"></span></summary>
+    <p class="hint" style="margin:6px 0 0">DeFi の団体 (DAO) が、トークンを持つ人の投票で決めごとをする場です。お金に関わる提案 (トークン配布・手数料・トレジャリー) は値動きの材料になることがあります。日本語の題は AI が題だけから訳したものです。 <button class="btn small" id="snReload" type="button" title="最新にする">↻</button></p>
+    <div class="chips" id="snFilter"></div>
+    <div class="chips" id="snTags"></div>
+    <div id="snRead"></div>
+    <div id="snList"></div>
+    <details class="sx-set" id="snSet"><summary>⚙ 見張るスペース (団体) を変える</summary>
+      <div class="sx-items" id="snSpaces"></div>
+      <div class="sx-form"><input id="snAdd" placeholder="例: aavedao.eth (Snapshot の URL の名前)" autocomplete="off"><button class="btn small" id="snAddBtn" type="button">追加</button></div>
+      <div class="hint" id="snMsg" style="margin:4px 0 0"></div>
+    </details>
+  </details>
+  <details class="sx-box" id="seBox">
+    <summary>🏛 SEC の届出 <span id="seInfo" class="pm-info"></span></summary>
+    <p class="hint" style="margin:6px 0 0">米国の証券の監督官庁 (SEC) に出された、暗号資産の ETF の申請と、暗号資産に関わる会社の届出です (直近30日)。届出は手続きの書類で、承認や上場が決まったという意味ではありません。 <button class="btn small" id="seReload" type="button" title="最新にする">↻</button></p>
+    <div id="seRead"></div>
+    <h4 class="sx-h">ETF の申請</h4>
+    <div class="chips" id="seFilter"></div>
+    <div id="seEtf"></div>
+    <h4 class="sx-h">見張っている会社</h4>
+    <div id="seCos"></div>
+    <details class="sx-set" id="seSet"><summary>⚙ 見張る会社を変える</summary>
+      <div class="sx-items" id="seCiks"></div>
+      <div class="sx-form"><input id="seAdd" placeholder="CIK (EDGAR の会社の番号。例: 1679788)" inputmode="numeric" autocomplete="off"><button class="btn small" id="seAddBtn" type="button">追加</button></div>
+      <div class="hint" id="seMsg" style="margin:4px 0 0"></div>
+    </details>
+    <p class="hint" style="margin:8px 0 0">取引所が出す「19b-4」(ETF 承認のための規則変更の申請) は EDGAR の全文検索に入らないので、ここには出ません。</p>
+  </details>
   </div>
   <div class="chips nw-chips" id="nwFilter"></div>
   <div class="chips nw-chips" id="nwSrc"></div>
@@ -938,12 +997,24 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
         <div class="ntf-r">「速い」の手数料が <input type="number" data-ntf="feeHi" step="5"> sat/vB 以上 になった (1時間ごとに確かめます。12時間に1回まで。ふだんは 1〜20 くらい)</div>
       </div>
       <div class="ntf-g">
+        <label class="check ntf-t"><input type="checkbox" data-ntf="snap" style="width:auto">🗳 ガバナンス投票 (Snapshot)</label>
+        <div class="ntf-r">見張っている団体で、お金に関わる投票 (トークン配布・手数料・トレジャリー) が新しく始まった時 (3時間ごとに確かめます。1件1回)</div>
+        <label class="check"><input type="checkbox" data-ntf="snapAll" style="width:auto">お金に関わらない投票も知らせる</label>
+      </div>
+      <div class="ntf-g">
+        <label class="check ntf-t"><input type="checkbox" data-ntf="sec" style="width:auto">🏛 SEC の届出</label>
+        <div class="ntf-r">暗号資産の ETF の 8-A12B・424B (上場が近い合図) と、初めて見る ETF の申請 (S-1) (6時間ごとに確かめます。1件1回)</div>
+        <label class="check"><input type="checkbox" data-ntf="sec8k" style="width:auto">見張っている会社の 8-K (重要な出来事の報告) も知らせる</label>
+      </div>
+      <div class="ntf-g">
         <label class="check ntf-t"><input type="checkbox" data-ntf="health" style="width:auto">⚠ 記録が止まった時</label>
       </div>
       <div class="ntf-g">
         <div class="ntf-t" style="font-weight:700">🗞 毎朝のまとめに入れるもの</div>
         <div class="ntf-r" style="color:var(--muted)">相場の天気図・これからの予定・動いた市場・ウォッチ・新しい市場 は、いつも入ります。</div>
         <label class="check"><input type="checkbox" data-ntf="dNews" style="width:auto">📰 ニュースと公式発表 (直近24時間の公式発表と、あなた向けの記事)</label>
+        <label class="check"><input type="checkbox" data-ntf="dSnap" style="width:auto">🗳 ガバナンス投票 (読み取りと、投票中の提案)</label>
+        <label class="check"><input type="checkbox" data-ntf="dSec" style="width:auto">🏛 SEC の届出 (読み取りと、直近2日の届出)</label>
         <label class="check"><input type="checkbox" data-ntf="dFund" style="width:auto">💰 資金調達 (ニュースから。この7日の読み取りと、直近48時間の資金調達)</label>
         <label class="check"><input type="checkbox" data-ntf="dMacro" style="width:auto">📋 マクロ指標の一覧 (金利・お金の量・ドルと円・株・暗号資産などの数値と信号)</label>
         <label class="check"><input type="checkbox" data-ntf="dHl2" style="width:auto">🐋 Hyperliquid の金庫・大口・買い戻し (HLP の損益・大口の買い越し・見張っているアドレス・上場オークション)</label>
@@ -1074,6 +1145,8 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
       <label class="check"><input type="checkbox" value="cg" checked style="width:auto">🧭 暗号資産の市場全体 (ドミナンスの推移・分野ごとの値動き)</label>
       <label class="check"><input type="checkbox" value="okx" checked style="width:auto">🏦 取引所の先物 (OKX のロング・ショート比率・清算)</label>
       <label class="check"><input type="checkbox" value="cot" checked style="width:auto">🏛 CME のビットコイン・イーサ先物の建玉 (CFTC 週報)</label>
+      <label class="check"><input type="checkbox" value="snap" checked style="width:auto">🗳 ガバナンス投票 (Snapshot。投票中・これから・最近終わったもの)</label>
+      <label class="check"><input type="checkbox" value="sec" checked style="width:auto">🏛 SEC の届出 (暗号資産の ETF の申請・見張っている会社)</label>
       <label class="check"><input type="checkbox" value="chain" checked style="width:auto">⛓ オンチェーン (ビットコインのネットワーク・MVRV などの指標・L2 の比較)</label>
     </div>
     <div class="pm-actions"><button class="btn primary" id="repMake">まとめる</button></div>
@@ -1102,9 +1175,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.16";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.17";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.16";
+const MIN_GAS_VERSION = "2026.12.17";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -3016,6 +3089,196 @@ $("#tab-news").addEventListener("click", ev=>{
   if(ev.target.id === "nwReload"){ loadNews(true); return; }
 });
 $("#nwQ").addEventListener("input", ev=>{ NW.q = ev.target.value; NW.shown = NW_SHOW; renderNews(); });
+/* ---- ニュースタブの上: 🗳 ガバナンス投票 (Snapshot) と 🏛 SEC の届出 (サーバーの action=snap / action=sec) ---- */
+const SN = { data: null, spaces: null, loading: false, tried: false, error: "", filter: "active", tag: "", msg: "" };
+const SE = { data: null, ciks: null, loading: false, tried: false, error: "", filter: "all", msg: "" };
+const SN_FILTERS = [["active", "投票中"], ["upcoming", "これから"], ["recent", "最近終わった"]];
+const SN_TAGS = ["トークン配布", "手数料", "トレジャリー", "パラメータ変更", "その他"];
+const SN_MONEY = ["トークン配布", "手数料", "トレジャリー"];
+const SE_FILTERS = [["all", "すべて"], ["near", "上場が近い (8-A12B・424B)"], ["s1", "新しい申請 (S-1)"]];
+const SE_FORM_JA = [[/^S-1$/, "新規上場・ETF の申請書"], [/^S-1\/A$/, "申請書の修正"], [/^8-K/, "重要な出来事の報告"], [/^10-Q/, "四半期報告"], [/^10-K/, "年次報告"],
+  [/^424B/, "募集の条件の確定 (上場直前のことが多い)"], [/^8-A12B$/, "取引所への上場登録 (上場がかなり近い合図)"], [/^19B-4/, "取引所の規則変更の申請 (ETF 承認の手続き)"],
+  [/^(SC|SCHEDULE) 13[DG]/, "大株主の保有報告"], [/^N-1A/, "投資信託 (ETF) の登録届出書"]];
+function seFormJa(f){ const u = String(f || "").toUpperCase(); const x = SE_FORM_JA.find(([re])=>re.test(u)); return x ? x[1] : ""; }
+const seNear = f => /^(8-A12B|424B)/i.test(String(f || ""));
+const seCryptoEtf = n => /\b(ETF|Trust|Fund)\b/i.test(String(n || "")) && /\b(bitcoin|ether|ethereum|solana|xrp|litecoin|dogecoin|doge|hyperliquid|crypto|digital assets?|staked|staking|chainlink|avalanche|cardano|polkadot|sui|near|zcash|bnb|tron|aptos|injective|hbar|stellar|btc|eth|sol)\b/i.test(String(n || ""));
+const sxLink = l => /^https?:\/\//i.test(String(l || "")) ? String(l) : "";
+const sxJstDay = t => new Date(Number(t) + 9 * 3600000).toISOString().slice(0, 10);
+const sxMd = ymd => `${Number(String(ymd).slice(5, 7))}/${Number(String(ymd).slice(8, 10))}`;
+function snLeft(ms){
+  const h = ms / 3600000;
+  return h < 1 ? `あと${Math.max(1, Math.round(ms / 60000))}分` : h < 48 ? `あと${Math.round(h)}時間` : `あと${Math.round(h / 24)}日`;
+}
+function snLead(r){
+  if(!r || !r.tot || !Array.isArray(r.sc) || !r.sc.length) return null;
+  let b = 0; r.sc.forEach((v, i)=>{ if(v > r.sc[b]) b = i; });
+  return { c: (r.ch || [])[b] || "?", pct: Math.round(r.sc[b] / r.tot * 1000) / 10 };
+}
+const snNum = v => { const a = Math.abs(Number(v) || 0); return a >= 1e8 ? `${Math.round(a / 1e6) / 100}億` : a >= 1e4 ? `${Math.round(a / 1e3) / 10}万` : String(Math.round(a)); };
+async function sxFetch(action, force){
+  const r = await fetch(gasGetUrl(`action=${action}` + (force === true ? "&force=1" : "") + "&t=" + Date.now()), { redirect:"follow" });
+  const d = await r.json();
+  if(d && d.needKey) throw new Error(d.error || "合言葉が違います");
+  return d;
+}
+async function sxLoad(o, force, opt){
+  if(o.loading) return;
+  if(!state.settings.gasUrl){ $(opt.box).innerHTML = `<div class="empty">設定でサーバー (Apps Script) の URL を入れると表示されます。</div>`; return; }
+  const cache = pmLS.get(opt.key, null);
+  if(cache && !o.data){ opt.restore(cache); opt.render(); }
+  if(!o.data) $(opt.box).innerHTML = `<div class="pm-skel"></div>`;
+  o.loading = true; $(opt.info).innerHTML = `<span class="spin"></span> 更新中…`;
+  try{
+    const d = await sxFetch(opt.action, force);
+    if(!d || !opt.take(d)) throw new Error((d && d.error) || "サーバーが古い版です (自動公開を待ってください)");
+    o.error = d.error || "";
+    pmLS.set(opt.key, opt.save(d));
+    opt.restore(opt.save(d));
+    opt.render();
+  }catch(err){
+    o.error = err.message;
+    if(!o.data) $(opt.box).innerHTML = `<div class="empty">取得できませんでした: ${esc(err.message)}</div>`;
+    else $(opt.info).textContent = "最新の取得に失敗しました。前回の内容を表示しています";
+  }finally{ o.loading = false; }
+}
+function loadSnap(force){
+  return sxLoad(SN, force, { action: "snap", key: "sn_cache_v1", box: "#snList", info: "#snInfo", take: d=>d.snap,
+    save: d=>({ snap: d.snap, spaces: d.spaces || null }), restore: c=>{ SN.data = c.snap; if(c.spaces) SN.spaces = c.spaces; }, render: ()=>renderSnap() });
+}
+function loadSec(force){
+  return sxLoad(SE, force, { action: "sec", key: "se_cache_v1", box: "#seEtf", info: "#seInfo", take: d=>d.sec,
+    save: d=>({ sec: d.sec, ciks: d.ciks || null }), restore: c=>{ SE.data = c.sec; if(c.ciks) SE.ciks = c.ciks; }, render: ()=>renderSec() });
+}
+function snRows(){
+  const d = SN.data || {};
+  const list = SN.filter === "upcoming" ? d.upcoming : SN.filter === "recent" ? d.recent : d.active;
+  return (Array.isArray(list) ? list : []).filter(r=>!SN.tag || (r.tags || []).includes(SN.tag));
+}
+function snRowHtml(r){
+  const now = Date.now(), l = snLead(r), link = sxLink(r.url);
+  const when = r.st === "pending" ? `${sxMd(sxJstDay(r.start))} から` : r.st === "active" ? snLeft(r.end - now) : `${sxMd(sxJstDay(r.end))} に終了`;
+  const soon = r.st === "active" && r.end - now <= 48 * 3600000;
+  const q = r.q > 0 ? Math.min(100, Math.round((r.tot || 0) / r.q * 100)) : null;
+  const title = r.ja || r.t || "";
+  return `<article class="nw-row sn-row${soon ? " nw-hot" : ""}" data-snid="${esc(r.id)}">
+    <div class="nw-meta"><span class="nw-src">${esc(r.spn || r.sp)}</span><span class="${soon ? "sn-soon" : ""}">${esc(when)}</span>${(r.tags || []).map(t=>`<span class="pm-tag${SN_MONEY.includes(t) ? " sn-money" : ""}">${esc(t)}</span>`).join("")}</div>
+    <div class="nw-t">${link ? `<a class="nw-tl" href="${esc(link)}" target="_blank" rel="noopener">${esc(title)}</a>` : esc(title)}${r.ja ? "" : ` <span class="pm-tag nw-mi">未訳</span>`}</div>
+    ${r.sum ? `<div class="nw-sum">${esc(r.sum)}</div>` : ""}${r.ja ? `<div class="nw-orig">${esc(r.t)}</div>` : ""}
+    ${l ? `<div class="sn-lead"><span>${r.st === "closed" ? "結果" : "いま多い"}:「${esc(l.c)}」 <b>${l.pct}%</b></span><span class="sn-bar"><i style="width:${Math.max(0, Math.min(100, l.pct))}%"></i></span></div>` : `<div class="hint" style="margin:4px 0 0">まだ票がありません</div>`}
+    <div class="nw-foot"><span>投票 ${esc(snNum(r.votes))}人</span>${q != null ? `<span class="sn-q">定足数 ${q}%<span class="sn-bar sn-qbar"><i style="width:${q}%"></i></span></span>` : ""}${link ? `<a class="nw-go" href="${esc(link)}" target="_blank" rel="noopener">Snapshot で見る ↗</a>` : ""}</div>
+  </article>`;
+}
+function renderSnap(){
+  const d = SN.data;
+  $("#snFilter").innerHTML = SN_FILTERS.map(([k, n])=>{ const c = d && Array.isArray(d[k]) ? d[k].length : 0; return `<button class="chip${SN.filter === k ? " active" : ""}" data-snf="${k}">${n} ${c}</button>`; }).join("");
+  $("#snTags").innerHTML = `<button class="chip${SN.tag ? "" : " active"}" data-sntag="">すべての分類</button>` + SN_TAGS.map(t=>`<button class="chip${SN.tag === t ? " active" : ""}" data-sntag="${esc(t)}">${esc(t)}</button>`).join("");
+  renderSnapSpaces();
+  if(!d) return;
+  const errs = d.errors || [];
+  $("#snInfo").innerHTML = (d.at ? esc(`${nwDayLabel(d.at)} ${nwHm(d.at)} 更新`) : "") + (errs.length ? ` ・ <span class="nw-err">一部取得できず (${esc(errs.join("、"))})</span>` : "");
+  $("#snRead").innerHTML = (d.read || []).length ? `<ul class="sx-read">${d.read.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  const list = snRows();
+  $("#snList").innerHTML = list.length ? list.slice(0, 40).map(snRowHtml).join("")
+    : `<div class="empty">${SN.tag ? "この分類の投票はありません。" : SN.filter === "active" ? "いま投票中の提案はありません。" : SN.filter === "upcoming" ? "これから始まる投票はありません。" : "この14日に終わった投票はありません。"}</div>`;
+}
+function renderSnapSpaces(){
+  const sp = SN.spaces || ((SN.data && SN.data.spaces) || []).map(x=>x.id);
+  const names = Object.fromEntries(((SN.data && SN.data.spaces) || []).map(x=>[x.id, x.n]));
+  const miss = (SN.data && SN.data.missing) || [];
+  $("#snSpaces").innerHTML = sp.length ? sp.map(s=>`<span class="sx-item${miss.includes(s) ? " sx-miss" : ""}">${esc(names[s] && names[s] !== s ? `${names[s]} (${s})` : s)}${miss.includes(s) ? " ・ 見つかりません" : ""} <button class="sx-x" type="button" data-snrm="${esc(s)}" title="外す" aria-label="外す">✕</button></span>`).join("") : `<span class="hint" style="margin:0">まだ読み込んでいません</span>`;
+  $("#snMsg").textContent = SN.msg || "";
+}
+async function snSave(list){
+  try{
+    const d = await pmGasPost({ action: "pmSnapSpaces", spaces: list });
+    if(!d || !d.ok) throw new Error((d && d.error) || "保存できませんでした");
+    SN.spaces = d.spaces; SN.msg = "保存しました。次の取得 (3時間ごと) から反映されます。";
+    const c = pmLS.get("sn_cache_v1", null); if(c){ c.spaces = d.spaces; pmLS.set("sn_cache_v1", c); }
+    return true;
+  }catch(err){ SN.msg = err.message; return false; }
+  finally{ renderSnapSpaces(); }
+}
+async function snAddSpace(){
+  const v = String($("#snAdd").value || "").trim().toLowerCase();
+  if(!/^[a-z0-9.\-]{2,64}$/.test(v)){ SN.msg = "スペースの名前は英小文字・数字・「.」「-」の2〜64文字です (例: aavedao.eth)"; renderSnapSpaces(); return; }
+  const cur = SN.spaces || ((SN.data && SN.data.spaces) || []).map(x=>x.id);
+  if(cur.includes(v)){ SN.msg = "もう入っています"; renderSnapSpaces(); return; }
+  if(cur.length >= 30){ SN.msg = "見張れるスペースは30までです"; renderSnapSpaces(); return; }
+  if(await snSave(cur.concat([v]))) $("#snAdd").value = "";
+}
+function seRows(list){
+  return (Array.isArray(list) ? list : []).filter(x=>SE.filter === "all" || (SE.filter === "near" ? seNear(x.form) : x.form === "S-1"));
+}
+function seRowHtml(x, etf){
+  const link = sxLink(x.url), ja = seFormJa(x.form);
+  return `<div class="se-row${seNear(x.form) ? " se-near" : ""}" data-adsh="${esc(x.adsh)}">
+    <span class="se-d">${esc(sxMd(x.d))}</span>
+    <span class="se-f"><b>${esc(x.form)}</b>${ja ? ` <span class="se-ja">${esc(ja)}</span>` : ""}</span>
+    <span class="se-n">${link ? `<a href="${esc(link)}" target="_blank" rel="noopener">${esc(x.name)}</a>` : esc(x.name)}${etf && x.q ? ` <span class="pm-tag">${esc(x.q)}</span>` : ""}</span>
+  </div>`;
+}
+function renderSec(){
+  const d = SE.data;
+  $("#seFilter").innerHTML = SE_FILTERS.map(([k, n])=>`<button class="chip${SE.filter === k ? " active" : ""}" data-sef="${k}">${n}</button>`).join("");
+  renderSecCiks();
+  if(!d) return;
+  const errs = d.errors || [];
+  $("#seInfo").innerHTML = (d.at ? esc(`${nwDayLabel(d.at)} ${nwHm(d.at)} 更新`) : "") + (errs.length ? ` ・ <span class="nw-err">一部取得できず (${esc(errs.join("、"))})</span>` : "");
+  $("#seRead").innerHTML = (d.read || []).length ? `<ul class="sx-read">${d.read.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>` : "";
+  const etf = seRows(d.etf);
+  $("#seEtf").innerHTML = etf.length ? etf.slice(0, 60).map(x=>seRowHtml(x, true)).join("") : `<div class="empty">${SE.filter === "all" ? "この30日、ETF に関わる届出はありません。" : "条件に合う届出はありません。"}</div>`;
+  const cos = Array.isArray(d.cos) ? d.cos : [];
+  $("#seCos").innerHTML = cos.length ? cos.slice(0, 60).map(x=>seRowHtml(x, false)).join("") : `<div class="empty">見張っている会社の、この30日の届出はありません。</div>`;
+}
+function renderSecCiks(){
+  const names = Object.fromEntries(((SE.data && SE.data.ciks) || []).map(x=>[x.cik, x.n]));
+  const ck = SE.ciks || Object.keys(names);
+  $("#seCiks").innerHTML = ck.length ? ck.map(c=>`<span class="sx-item">${esc(names[c] || "CIK " + c)} <button class="sx-x" type="button" data-sexrm="${esc(c)}" title="外す" aria-label="外す">✕</button></span>`).join("") : `<span class="hint" style="margin:0">まだ読み込んでいません</span>`;
+  $("#seMsg").textContent = SE.msg || "";
+}
+async function seSave(list){
+  try{
+    const d = await pmGasPost({ action: "pmSecCiks", ciks: list });
+    if(!d || !d.ok) throw new Error((d && d.error) || "保存できませんでした");
+    SE.ciks = d.ciks; SE.msg = "保存しました。次の取得 (6時間ごと) から反映されます。";
+    const c = pmLS.get("se_cache_v1", null); if(c){ c.ciks = d.ciks; pmLS.set("se_cache_v1", c); }
+    return true;
+  }catch(err){ SE.msg = err.message; return false; }
+  finally{ renderSecCiks(); }
+}
+async function seAddCik(){
+  const v = String($("#seAdd").value || "").trim();
+  if(!/^\d{1,10}$/.test(v) || !Number(v)){ SE.msg = "CIK は数字だけ (10桁まで) です。EDGAR の会社のページに出ている番号です"; renderSecCiks(); return; }
+  const c = String(Number(v)), cur = SE.ciks || ((SE.data && SE.data.ciks) || []).map(x=>x.cik);
+  if(cur.includes(c)){ SE.msg = "もう入っています"; renderSecCiks(); return; }
+  if(cur.length >= 30){ SE.msg = "見張れる会社は30までです"; renderSecCiks(); return; }
+  if(await seSave(cur.concat([c]))) $("#seAdd").value = "";
+}
+$("#sxArea").addEventListener("click", ev=>{
+  const f = ev.target.closest("[data-snf]"); if(f){ SN.filter = f.dataset.snf; renderSnap(); return; }
+  const t = ev.target.closest("[data-sntag]"); if(t){ SN.tag = t.dataset.sntag; renderSnap(); return; }
+  const r = ev.target.closest("[data-snrm]"); if(r){ const cur = SN.spaces || ((SN.data && SN.data.spaces) || []).map(x=>x.id); snSave(cur.filter(x=>x !== r.dataset.snrm)); return; }
+  const g = ev.target.closest("[data-sef]"); if(g){ SE.filter = g.dataset.sef; renderSec(); return; }
+  const x = ev.target.closest("[data-sexrm]"); if(x){ const cur = SE.ciks || ((SE.data && SE.data.ciks) || []).map(y=>y.cik); seSave(cur.filter(y=>y !== x.dataset.sexrm)); return; }
+  if(ev.target.id === "snAddBtn"){ snAddSpace(); return; }
+  if(ev.target.id === "seAddBtn"){ seAddCik(); return; }
+  if(ev.target.id === "snReload"){ loadSnap(true); return; }
+  if(ev.target.id === "seReload"){ loadSec(true); return; }
+});
+$("#snAdd").addEventListener("keydown", ev=>{ if(ev.key === "Enter") snAddSpace(); });
+$("#seAdd").addEventListener("keydown", ev=>{ if(ev.key === "Enter") seAddCik(); });
+/** 今日の注目: 24時間以内に締め切るお金に関わる投票・3日以内の ETF の 8-A12B/424B・2日以内の暗号資産の ETF の S-1 */
+function sxSignals(add){
+  const now = Date.now();
+  ((SN.data && SN.data.active) || []).filter(r=>r.end > now && r.end - now <= 24 * 3600000 && (r.tags || []).some(t=>SN_MONEY.includes(t))).forEach(r=>{
+    const l = snLead(r);
+    add("snap", r.id, 55 + Math.round((24 * 3600000 - (r.end - now)) / 3600000), "🗳", `${r.spn || r.sp}: 投票の締め切りが近づいています`, `${r.ja || r.t} ・ ${snLeft(r.end - now)}${l ? ` ・ いま「${l.c}」${l.pct}%` : ""}`, "news");
+  });
+  const d = SE.data; if(!d) return;
+  const day3 = sxJstDay(now - 3 * 86400000), day2 = sxJstDay(now - 2 * 86400000);
+  (d.etf || []).filter(x=>seNear(x.form) && x.d >= day3).forEach(x=>add("sec", x.adsh, 70, "🏛", `${x.name}: 上場が近い合図 (${x.form})`, `${seFormJa(x.form)} ・ ${sxMd(x.d)}`, "news"));
+  (d.etf || []).filter(x=>x.form === "S-1" && x.d >= day2 && seCryptoEtf(x.name)).forEach(x=>add("secs1", x.adsh, 50, "🏛", `新しい ETF の申請: ${x.name}`, `S-1 (${seFormJa("S-1")}) ・ ${sxMd(x.d)}`, "news"));
+}
 /** Polymarket の詳細に出す「関連しそうなニュース」(市場のプロジェクト名・銘柄が題に入っているもの) */
 const NW_COIN_JA = { BTC: /ビットコイン/, ETH: /イーサリアム/, SOL: /ソラナ/, HYPE: /ハイパーリキッド/ };
 function nwRelatedHtml(e){
@@ -3611,6 +3874,12 @@ const GLOSS = {
   realcap: { n:"実現時価総額", a:["実現時価総額"], s:"それぞれのコインを、最後に動いた (売り買いされた) 時の値段で数えて合計したもの。持っている人の買値の合計に近い値です。", w:"増えていれば、前より高い値段でコインが動いていて、新しいお金が入ってきているしるしです。", u:"新しいお金が入ってきている。", d:"安く手放す人が多く、お金が出ていっている。", r:["mvrv","mcap"] },
   activeaddr: { n:"アクティブアドレス", a:["アクティブアドレス"], s:"その日に送ったり受け取ったりした (使われた) アドレスの数です。", w:"使っている人の数の目安です。1人がいくつものアドレスを使うこともあるので、数そのものより増え方・減り方を見ます。", u:"使う人が増えている。", d:"使う人が減っている。", r:["l2","btc"] },
   l2: { n:"レイヤー2 (L2)", a:["レイヤー2","L2"], s:"イーサリアムの上に作られた別のネットワーク (Base・Arbitrum・Optimism など)。取引をまとめてイーサリアム本体に記録することで、速く安く使えます。", w:"いまはイーサリアムの利用の多くが L2 で行われています。どの L2 に人が集まっているかで、新しいサービスやエアドロップの動きが見えます。", u:"その L2 に人とお金が集まっている。", d:"人が離れている。", r:["activeaddr","tvl","airdrop"] },
+  snapshot: { n:"ガバナンス投票 (Snapshot)", a:["ガバナンス投票","Snapshot"], s:"DeFi の団体 (DAO) が、トークンを持つ人の投票で決めごとをする仕組みです。Snapshot はその投票によく使われるサイトです。", w:"手数料の配り方・トークンの配布・お金 (トレジャリー) の使い道などが決まるので、トークンの値動きの材料になることがあります。", r:["quorum","airdrop","tvl"] },
+  quorum: { n:"定足数 (クオーラム)", a:["定足数","クオーラム","quorum"], s:"投票が有効になるのに必要な、最低限の票の量です。", w:"賛成が多くても定足数に届かないと決まりません。締め切りが近いのに届いていない提案は、通らない可能性があります。", r:["snapshot"] },
+  s1: { n:"S-1 (新規上場・ETF の申請書)", a:["S-1"], s:"会社の新規上場 (IPO) や、ETF などを売り出す時に SEC に出す登録の書類です。修正版は S-1/A。", w:"暗号資産の ETF は、まず S-1 が出て、何度か修正 (S-1/A) を重ね、上場の直前に 8-A12B や 424B が出るのが一般的な流れです。", r:["8a12b","424b","19b4"] },
+  "8a12b": { n:"8-A12B (取引所への上場登録)", a:["8-A12B"], s:"証券を取引所に上場させるための登録の書類です。", w:"上場の数日前に出ることが多く、「上場がかなり近い」合図になります。", r:["s1","424b"] },
+  "424b": { n:"424B (募集の条件の確定)", a:["424B"], s:"売り出しの条件を確定した目論見書 (説明書) です。424B1〜424B5 などの種類があります。", w:"ETF や株の売り出しが始まる直前・直後に出ることが多い書類です。", r:["s1","8a12b"] },
+  "19b4": { n:"19b-4 (取引所の規則変更の申請)", a:["19b-4"], s:"取引所が「この ETF を扱えるように規則を変えたい」と SEC に出す申請です。", w:"現物の暗号資産 ETF は、この申請が認められることが上場の条件になってきました。EDGAR の全文検索には入らないので、このアプリでは追っていません。", r:["s1","8a12b"] },
 };
 const GLOSS_ALIAS = (()=>{   /* 本文の自動リンク用: 長い言葉から先に */
   const list = [];
@@ -4346,6 +4615,7 @@ function switchTab(t){
   if(t==="opt" && !loaded.opt){ loaded.opt=1; loadOpt(); }
   if(t==="chain" && !loaded.chain){ loaded.chain=1; loadBtcnet(); loadCm(); loadL2(); }
   if(t==="news" && !loaded.news){ loaded.news=1; loadNews(); }
+  if(t==="news" && !loaded.sx){ loaded.sx=1; loadSnap(); loadSec(); }
   if(t==="flow" && !loaded.flow){ loaded.flow=1; loadFlow(); }
   if(t==="flow" && !loaded.fm){ loaded.fm=1; loadFlowMore(); }
   if(t==="flow" && !loaded.fd){ loaded.fd=1; loadFund(); }
@@ -4488,6 +4758,7 @@ function loadTop(){
   if(!loaded.opt){ loaded.opt = 1; loadOpt(); }
   if(!loaded.chain){ loaded.chain = 1; loadBtcnet(); loadCm(); loadL2(); }
   if(!loaded.news){ loaded.news = 1; loadNews(); }
+  if(!loaded.sx){ loaded.sx = 1; loadSnap(); loadSec(); }
   renderTop();
 }
 /* ---- ホーム: 🗞 今週の AI まとめ (サーバーの action=weekly。閉じた囲みで、開くと読める) ---- */
@@ -4653,12 +4924,14 @@ function hiSignals(){
   nwItems().filter(x=>x.sc >= 3 && nwFeed(x.s).off && now - x.t < 12 * 3600000).forEach(x=>add("news", x.id || x.l || nwTitle(x), 60, "🏛", nwTitle(x), `${nwFeed(x.s).n} ・ ${nwAgo(x.t)}${x.sum ? " ・ " + x.sum : ""}`, "news"));
   /* オンチェーン: 手数料・難易度調整・ハッシュレート・MVRV・L2 */
   chSignals(add);
+  /* ガバナンス投票・SEC の届出 */
+  sxSignals(add);
   /* 同じ種類・同じ対象は高い方だけ → 点数の高い順 (同じ点数は見つけた順) */
   const best = new Map();
   out.forEach((x, i)=>{ x.i = i; const k = x.kind + ":" + x.subj, o = best.get(k); if(!o || x.score > o.score) best.set(k, x); });
   return [...best.values()].sort((a, b)=>b.score - a.score || a.i - b.i).slice(0, HI_MAX);
 }
-function hiLoading(){ return [pm, MC, CMP, HL, H2, OK, OP, NW, US, CT, FL, FM, FD, CG, BN, CM, L2].some(o=>o && o.loading); }
+function hiLoading(){ return [pm, MC, CMP, HL, H2, OK, OP, NW, US, CT, FL, FM, FD, CG, BN, CM, L2, SN, SE].some(o=>o && o.loading); }
 function renderHighlights(){
   const box = $("#hmHi");
   if(!state.settings.gasUrl && !(pm.events || []).length){ box.innerHTML = `<h3>⭐ 今日の注目</h3><div class="hint" style="margin:0">設定でサーバー (Apps Script) の URL を入れると、各タブの大きな変化をここに集めます</div>`; return; }
@@ -4840,7 +5113,9 @@ $("#tab-top").addEventListener("click", ev=>{
   loadOkx = done(loadOkx, OK); renderOkx = wrap("renderOkx", renderOkx);
   loadBtcnet = done(loadBtcnet, BN); renderBtcnet = wrap("renderBtcnet", renderBtcnet);
   loadCm = done(loadCm, CM); renderCm = wrap("renderCm", renderCm);
-  loadL2 = done(loadL2, L2); renderL2 = wrap("renderL2", renderL2); }
+  loadL2 = done(loadL2, L2); renderL2 = wrap("renderL2", renderL2);
+  loadSnap = done(loadSnap, SN); renderSnap = wrap("renderSnap", renderSnap);
+  loadSec = done(loadSec, SE); renderSec = wrap("renderSec", renderSec); }
 
 load();
 applyTheme();
