@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.18';
+const GAS_VERSION = '2026.12.19';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -214,7 +214,7 @@ function doGetInner_(e) {
   if (action === 'sec') {
     let d = null, err = null;
     try { d = secData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
-    return json({ ok: !!d, version: GAS_VERSION, error: err || SEC_LAST_ERR, sec: d, ciks: secCiks_() });
+    return json({ ok: !!d, version: GAS_VERSION, error: err || SEC_LAST_ERR, sec: d, ciks: secCiks_(), note: d ? d.note || null : null });
   }
   if (action === 'news') {
     const days = Math.max(1, Math.min(NEWS_LATEST_DAYS, Number(e.parameter.days) || 3));
@@ -819,6 +819,7 @@ function pmDoPost_(data) {
   if (data.action === 'pmHlWallets') return hl2SaveWallets_(data);
   if (data.action === 'pmSnapSpaces') return snapSaveSpaces_(data);
   if (data.action === 'pmSecCiks') return secSaveCiks_(data);
+  if (data.action === 'pmSecCos') return secSaveCos_(data);
   return { ok: false, error: '不明な操作です' };
 }
 
@@ -5821,51 +5822,114 @@ function secIndexUrl_(cik, adsh) {
 }
 function secName_(s) { return String(s || '').replace(/\s*\(CIK \d+\)\s*$/, '').replace(/\s+/g, ' ').trim().slice(0, 100); }
 const secByDate_ = function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : 0; };
-/** 取り直し。ETF の全文検索 (5回) と会社 (残りの回数で、前に取ってから長いものから)。落ちた部分は前回のまま errors に名前 */
+const SEC_ETF_PAUSE_N = 3;              // ETF の検索が3回続けて断られたら止める
+const SEC_ETF_RETRY = 7 * 86400000;    // 止めている間は7日に1回だけ確かめる
+const SEC_APP_STALE = 12 * 3600000;    // サーバーの会社の取得がこれより古ければ、アプリが読んだものを受け取る
+const SEC_APP_EVERY = 10 * 60000;      // アプリからの受け取りは10分に1回まで
+const SEC_ETF_OFF_MSG = 'ETF の検索は SEC に断られているため止めています (7日ごとに再確認)';
+/** SEC に1回だけ問い合わせる。401/403 は blocked (やり直さない)。ほかの失敗は1回だけやり直す */
+function secGet_(url) {
+  let err;
+  for (let i = 0; i < 2; i++) {
+    let res;
+    try { res = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: secHeaders_() }); }
+    catch (e) { err = new Error('通信できません'); Utilities.sleep(800); continue; }
+    const code = res.getResponseCode();
+    if (code === 200) {
+      try { return JSON.parse(res.getContentText()); } catch (e) { const x = new Error('応答の形が違います'); x.parse = true; throw x; }
+    }
+    err = new Error('HTTP ' + code);
+    err.code = code;
+    if (code === 401 || code === 403) { err.blocked = true; throw err; }
+    if (code === 404) throw err;
+    Utilities.sleep(800);
+  }
+  throw err;
+}
+function secEtfOff_() {
+  let v = null;
+  try { v = JSON.parse(PropertiesService.getScriptProperties().getProperty('SEC_ETF_OFF') || 'null'); } catch (e) {}
+  return v && typeof v === 'object' ? { n: Number(v.n) || 0, off: Number(v.off) || 0 } : { n: 0, off: 0 };
+}
+/** 名乗りについての案内 (403 の時の update39 の文。メールは出さない) */
+function secHint_() { return secFailMsg_().replace(/^SEC \(EDGAR\) に接続できません \(HTTP 403\)。/, ''); }
+/** doGet の note (断られている時のやさしい説明。見張りの失敗にはしない) */
+function secNote_(d) {
+  const pt = (d && d.parts) || {}, out = [];
+  if (pt.etf === 'blocked') out.push(d.etfOff ? SEC_ETF_OFF_MSG + '。' : 'ETF の検索は SEC に断られました (HTTP 403)。3回続いたら止めて、7日ごとに確かめます。');
+  if (pt.cos === 'blocked') out.push('会社の届出は、サーバーからは SEC に断られて読めません (HTTP 403)。アプリを開いた時に、アプリが代わりに SEC から読みます。');
+  if (pt.etf === 'blocked' || pt.cos === 'blocked') out.push(secHint_());
+  return out.length ? out.join(' ') : null;
+}
+/** 取り直し。ETF の全文検索 (5回) と会社 (残りの回数で、前に取ってから長いものから) は別々に取り、片方が落ちても他方は進める。
+ *  部分ごとの状態 parts = { etf, cos }: 'ok' / 'blocked' (HTTP 401・403) / 'error' (通信・5xx・形の違い)。落ちた部分は前回のまま */
 function secData_(force) {
   SEC_LAST_ERR = null;
-  const prev = secCache_(), now = Date.now();
+  const prev = secCache_(), now = Date.now(), props = PropertiesService.getScriptProperties();
   if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : SEC_TTL)) return prev;
   const p = prev || {};
-  const d = { at: now, etf: [], cos: [], coAt: Object.assign({}, p.coAt || {}), coName: Object.assign({}, p.coName || {}), ciks: [], errors: [], read: [] };
+  const d = { at: now, etf: [], cos: [], coAt: Object.assign({}, p.coAt || {}), coName: Object.assign({}, p.coName || {}), ciks: [], errors: [], read: [],
+    parts: { etf: 'ok', cos: 'ok' }, cosFrom: p.cosFrom || null, etfOff: null, note: null };
   const end = pmJstDay_(now), start = pmDayAdd_(end, -SEC_DAYS);
-  let req = 0, okN = 0, firstErr = null;
+  let req = 0;
+  const errs = {};
   const get = function (url) {
     if (req) Utilities.sleep(SEC_SLEEP);
     req++;
-    return JSON.parse(macroFetchText_(url, { headers: secHeaders_() }));
+    return secGet_(url);
   };
-  // ① ETF の申請 (同じ届出 (受付番号) は1つに。言葉が複数なら「BTC・ETH」)
+  // ① ETF の申請 (同じ届出 (受付番号) は1つに。言葉が複数なら「BTC・ETH」)。3回続けて断られたら止め、7日に1回だけ確かめる
+  const off = secEtfOff_();
+  const paused = off.n >= SEC_ETF_PAUSE_N && now - off.off < SEC_ETF_RETRY;
   const etf = {};
-  let etfOk = 0;
-  SEC_ETF_Q.forEach(function (g) {
-    try {
-      const j = get(SEC_EFTS + '?q=' + encodeURIComponent(g.q) + '&forms=' + encodeURIComponent(SEC_ETF_FORMS) + '&dateRange=custom&startdt=' + start + '&enddt=' + end);
-      const hits = j && j.hits && Array.isArray(j.hits.hits) ? j.hits.hits : null;
-      if (!hits) throw new Error('全文検索の形が違います');
-      hits.forEach(function (h) {
-        const s = h && h._source;
-        if (!s || typeof s.adsh !== 'string' || !/^\d{10}-\d{2}-\d{6}$/.test(s.adsh)) return;
-        const cik = String((s.ciks || [])[0] || '').replace(/^0+/, '');
-        if (!/^\d{1,10}$/.test(cik)) return;
-        const x = etf[s.adsh];
-        if (x) { if (x.q.split('・').indexOf(g.k) < 0) x.q += '・' + g.k; return; }
-        etf[s.adsh] = { d: String(s.file_date || '').slice(0, 10), form: String(s.form || (s.root_forms || [])[0] || '').slice(0, 20), name: secName_((s.display_names || [])[0]),
-          cik: cik, q: g.k, url: secIndexUrl_(cik, s.adsh), adsh: s.adsh };
-      });
-      etfOk++; okN++;
-    } catch (e) { if (d.errors.indexOf('ETF の検索') < 0) d.errors.push('ETF の検索'); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('SEC の全文検索 (' + g.k + ') に失敗: ' + e); }
-  });
+  let etfOk = 0, etfBlocked = false, etfErr = null;
+  if (!paused) {
+    for (let gi = 0; gi < SEC_ETF_Q.length && !etfBlocked; gi++) {
+      const g = SEC_ETF_Q[gi];
+      try {
+        const j = get(SEC_EFTS + '?q=' + encodeURIComponent(g.q) + '&forms=' + encodeURIComponent(SEC_ETF_FORMS) + '&dateRange=custom&startdt=' + start + '&enddt=' + end);
+        const hits = j && j.hits && Array.isArray(j.hits.hits) ? j.hits.hits : null;
+        if (!hits) throw new Error('全文検索の形が違います');
+        hits.forEach(function (h) {
+          const s = h && h._source;
+          if (!s || typeof s.adsh !== 'string' || !/^\d{10}-\d{2}-\d{6}$/.test(s.adsh)) return;
+          const cik = String((s.ciks || [])[0] || '').replace(/^0+/, '');
+          if (!/^\d{1,10}$/.test(cik)) return;
+          const x = etf[s.adsh];
+          if (x) { if (x.q.split('・').indexOf(g.k) < 0) x.q += '・' + g.k; return; }
+          etf[s.adsh] = { d: String(s.file_date || '').slice(0, 10), form: String(s.form || (s.root_forms || [])[0] || '').slice(0, 20), name: secName_((s.display_names || [])[0]),
+            cik: cik, q: g.k, url: secIndexUrl_(cik, s.adsh), adsh: s.adsh };
+        });
+        etfOk++;
+      } catch (e) {
+        if (e && e.blocked) etfBlocked = true;   // 断られたら残りの言葉は頼まない
+        else if (!etfErr) etfErr = String(e && e.message || e).slice(0, 100);
+        if (d.errors.indexOf('ETF の検索') < 0) d.errors.push('ETF の検索');
+        Logger.log('SEC の全文検索 (' + g.k + ') に失敗: ' + (e && e.message || e));
+      }
+    }
+    if (etfBlocked && !etfOk) {
+      d.parts.etf = 'blocked';
+      const n = off.n + 1;
+      props.setProperty('SEC_ETF_OFF', JSON.stringify({ n: n, off: n >= SEC_ETF_PAUSE_N ? now : 0 }));
+      if (n >= SEC_ETF_PAUSE_N) d.etfOff = { since: pmJstDay_(now), next: pmJstDay_(now + SEC_ETF_RETRY) };
+    } else if (!etfOk) { d.parts.etf = 'error'; errs.etf = etfErr || 'HTTP 403'; }
+    else if (off.n) props.deleteProperty('SEC_ETF_OFF');
+  } else {
+    d.parts.etf = 'blocked';
+    d.etfOff = { since: pmJstDay_(off.off), next: pmJstDay_(off.off + SEC_ETF_RETRY) };
+  }
   d.etf = Object.keys(etf).map(function (k) { return etf[k]; });
   if (etfOk < SEC_ETF_Q.length) (p.etf || []).forEach(function (x) { if (!etf[x.adsh] && x.d >= start) d.etf.push(x); });   // 落ちた検索の分は前回のまま
   d.etf = d.etf.sort(secByDate_).slice(0, 150);
-  // ② 見張っている会社 (残りの回数・前に取ってから長いものから)
+  // ② 見張っている会社 (残りの回数・前に取ってから長いものから)。断られたら残りの会社は頼まない
   const ciks = secCiks_();
   const byCik = {};
   (p.cos || []).forEach(function (x) { if (ciks.indexOf(x.cik) >= 0 && x.d >= start) (byCik[x.cik] = byCik[x.cik] || []).push(x); });
   const todo = ciks.slice().sort(function (a, b) { return (Number(d.coAt[a]) || 0) - (Number(d.coAt[b]) || 0); }).slice(0, Math.max(0, SEC_MAX_REQ - req));
-  let coFail = 0;
-  todo.forEach(function (c) {
+  let coFail = 0, coOk = 0, coBlocked = false, coErr = null;
+  for (let ci = 0; ci < todo.length && !coBlocked; ci++) {
+    const c = todo[ci];
     try {
       const j = get(SEC_SUBS + ('0000000000' + c).slice(-10) + '.json');
       const r = j && j.filings && j.filings.recent;
@@ -5880,17 +5944,30 @@ function secData_(force) {
           desc: String((r.primaryDocDescription || [])[i] || '').slice(0, 80) });
       }
       byCik[c] = out;
-      d.coAt[c] = now; okN++;
-    } catch (e) { coFail++; if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('SEC の届出の一覧 (CIK ' + c + ') に失敗: ' + e); }
-  });
-  if (coFail) d.errors.push('会社の届出 (' + coFail + '社)');
+      d.coAt[c] = now; coOk++;
+    } catch (e) {
+      if (e && e.blocked) coBlocked = true;
+      else { coFail++; if (!coErr) coErr = String(e && e.message || e).slice(0, 100); }
+      Logger.log('SEC の届出の一覧 (CIK ' + c + ') に失敗: ' + (e && e.message || e));
+    }
+  }
+  if (todo.length && !coOk) {
+    d.parts.cos = coBlocked ? 'blocked' : 'error';
+    if (!coBlocked) errs.cos = coErr;
+  }
+  if (coOk) d.cosFrom = { src: 'server', at: now };
+  if (coFail || (coBlocked && coOk)) d.errors.push('会社の届出 (' + (coFail + (coBlocked ? todo.length - coOk - coFail : 0)) + '社)');
+  else if (coBlocked) d.errors.push('会社の届出');
   Object.keys(d.coAt).forEach(function (c) { if (ciks.indexOf(c) < 0) delete d.coAt[c]; });
   Object.keys(d.coName).forEach(function (c) { if (ciks.indexOf(c) < 0) delete d.coName[c]; });
   d.ciks = ciks.map(function (c) { return { cik: c, n: d.coName[c] || secCikName_(c) || ('CIK ' + c) }; });
   d.cos = [].concat.apply([], ciks.map(function (c) { return byCik[c] || []; })).sort(secByDate_).slice(0, 200);
   d.req = req;
-  if (!okN) {
-    SEC_LAST_ERR = /^403\b/.test(String(firstErr)) ? secFailMsg_() : 'SEC (EDGAR) に接続できません (' + firstErr + ')';
+  d.note = secNote_(d);
+  const ek = Object.keys(errs);
+  if (ek.length) SEC_LAST_ERR = 'SEC (EDGAR) に接続できません (' + ek.map(function (k) { return (k === 'etf' ? 'ETF の検索: ' : '会社の届出: ') + errs[k]; }).join(' ／ ') + ')';
+  const anyGood = d.parts.etf !== 'error' || d.parts.cos !== 'error';
+  if (!anyGood) {
     if (!prev) throw new Error(SEC_LAST_ERR);
     prev.errors = d.errors; prev.errAt = now;
     pmWrite_('sec-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
@@ -5899,6 +5976,64 @@ function secData_(force) {
   d.read = secRead_(d, now);
   pmWrite_('sec-latest.json', JSON.stringify(d));
   return d;
+}
+/** アプリから: サーバーが会社の届出を読めない (断られた・12時間より古い) 時に、アプリが data.sec.gov から読んだものを受け取る。
+ *  { cos: [{ cik, name, filings: [{ d, form, adsh, doc, desc }] }] } (30社 × 20件まで)。形の違うものがあれば何も保存しない。10分に1回まで */
+function secSaveCos_(data) {
+  const raw = data && Array.isArray(data.cos) ? data.cos : null;
+  if (!raw || !raw.length) return { ok: false, error: '会社の届出がありません' };
+  if (raw.length > SEC_CIK_MAX) return { ok: false, error: '会社は' + SEC_CIK_MAX + 'までです' };
+  const now = Date.now(), end = pmJstDay_(now), start = pmDayAdd_(end, -SEC_DAYS), ciks = secCiks_();
+  const clean = function (v, n) { return String(v == null ? '' : v).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n); };
+  const got = {};
+  for (let i = 0; i < raw.length; i++) {
+    const co = raw[i] || {};
+    const cs = String(co.cik == null ? '' : co.cik).trim();
+    if (!/^\d{1,10}$/.test(cs) || !Number(cs)) return { ok: false, error: 'CIK の形が違います' };
+    const c = String(Number(cs));
+    const fl = Array.isArray(co.filings) ? co.filings : null;
+    if (!fl || fl.length > 20) return { ok: false, error: '届出は1社20件までです' };
+    const rows = [];
+    for (let k = 0; k < fl.length; k++) {
+      const f = fl[k] || {};
+      const form = String(f.form == null ? '' : f.form), dt = String(f.d == null ? '' : f.d), adsh = String(f.adsh == null ? '' : f.adsh), doc = String(f.doc == null ? '' : f.doc);
+      if (form.length > 20 || !SEC_CO_FORMS.test(form)) return { ok: false, error: '見ていない種類の届出です' };
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dt)) return { ok: false, error: '日付の形が違います' };
+      if (!/^\d{10}-\d{2}-\d{6}$/.test(adsh)) return { ok: false, error: '受付番号の形が違います' };
+      if (doc && !/^[\w.\-]{1,120}$/.test(doc)) return { ok: false, error: 'ファイル名の形が違います' };
+      if (dt < start || dt > pmDayAdd_(end, 1)) continue;
+      rows.push({ d: dt, form: form, adsh: adsh, doc: doc, desc: clean(f.desc, 80) });
+    }
+    if (ciks.indexOf(c) < 0) continue;   // 見張っていない会社は使わない
+    got[c] = { name: clean(co.name, 80), rows: rows };
+  }
+  const props = PropertiesService.getScriptProperties();
+  const last = Number(props.getProperty('SEC_APP_AT') || 0);
+  if (last && now - last < SEC_APP_EVERY) return { ok: false, rate: true, error: 'さきほど受け取ったばかりです。10分ほどおいてください' };
+  props.setProperty('SEC_APP_AT', String(now));
+  const d = secCache_();
+  const fresh = d && d.parts && d.parts.cos !== 'blocked' && d.cosFrom && d.cosFrom.src === 'server' && now - d.cosFrom.at < SEC_APP_STALE;
+  if (fresh) return { ok: true, used: false, msg: 'サーバーが読んだ届出が新しいので、今回は使いませんでした' };
+  const keys = Object.keys(got);
+  if (!keys.length) return { ok: true, used: false, msg: '見張っている会社の届出がありませんでした' };
+  const x = d || { at: now, etf: [], cos: [], coAt: {}, coName: {}, ciks: [], errors: [], read: [], parts: { etf: 'error', cos: 'blocked' } };
+  x.coName = x.coName || {};
+  const rows = (x.cos || []).filter(function (r) { return !got[r.cik] && ciks.indexOf(r.cik) >= 0 && r.d >= start; });
+  keys.forEach(function (c) {
+    const nm = got[c].name || x.coName[c] || secCikName_(c) || ('CIK ' + c);
+    x.coName[c] = nm;
+    got[c].rows.forEach(function (r) {
+      rows.push({ d: r.d, form: r.form, name: nm, cik: c, adsh: r.adsh, desc: r.desc,
+        url: r.doc ? 'https://www.sec.gov/Archives/edgar/data/' + c + '/' + r.adsh.replace(/-/g, '') + '/' + r.doc : secIndexUrl_(c, r.adsh) });
+    });
+  });
+  x.cos = rows.sort(secByDate_).slice(0, 200);
+  x.ciks = ciks.map(function (c) { return { cik: c, n: x.coName[c] || secCikName_(c) || ('CIK ' + c) }; });
+  x.cosFrom = { src: 'app', at: now };
+  x.read = secRead_(x, now);
+  pmWrite_('sec-latest.json', JSON.stringify(x));
+  try { secAlert_(x); } catch (e) { Logger.log('SEC の通知 (アプリから) に失敗: ' + e); }
+  return { ok: true, used: true, n: x.cos.length };
 }
 function secMd_(ymd) { return Number(String(ymd).slice(5, 7)) + '/' + Number(String(ymd).slice(8, 10)); }
 function secFormShort_(form) { return secFormJa_(form).replace(/ \(.*\)$/, ''); }

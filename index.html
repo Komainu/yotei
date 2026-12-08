@@ -1184,9 +1184,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.18";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.19";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.18";
+const MIN_GAS_VERSION = "2026.12.19";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -3017,7 +3017,10 @@ $("#ctBox").addEventListener("click", ev=>{ const b = ev.target.closest("[data-c
 
 /* ================= ニュースと公式発表 ================= */
 /* サーバー (newsRecord_) が1時間ごとに RSS を取り込み、AI が日本語の題・一行の要約・重要度 (0〜3)・分野を付けたもの */
-const NW_FILTERS = [["rel", "✨ あなた向け"], ["off", "🏛 公式発表"], ["fund", "💰 資金調達"], ["all", "すべて"]];
+const NW_FILTERS = [["rel", "✨ あなた向け"], ["off", "🏛 公式発表"], ["fund", "💰 資金調達"], ["etf", "🏦 ETF"], ["all", "すべて"]];
+/* 「🏦 ETF」: 分野が ETF・機関投資家、または題 (日本語・原文) に ETF の言葉。申請・承認・S-1・spot などは ETF の言葉と一緒の時だけ数える (= ETF の言葉があれば入る) */
+const NW_ETF_WORD = /\bETF|\bETPs?\b|上場投資信託|上場投信|\b19[bB]-4\b/;   /* 大文字だけ (Netflix などに当たらないように) */
+function nwIsEtf(x){ return !!x && (x.cat === "ETF・機関投資家" || NW_ETF_WORD.test(String(x.ja || "")) || NW_ETF_WORD.test(String(x.ti || ""))); }
 const NW_SHOW = 40;
 const NW = { data: null, loading: false, filter: "rel", src: "", shown: NW_SHOW, q: "", orig: {} };
 { const f = pmLS.get("pm_ui_v1", {}).nw; if(NW_FILTERS.some(x=>x[0] === f)) NW.filter = f; }
@@ -3064,6 +3067,7 @@ function nwFiltered(){
     if(NW.filter === "rel" && !(x.sc >= 2)) return false;
     if(NW.filter === "off" && !nwFeed(x.s).off) return false;
     if(NW.filter === "fund" && !(x.fund && x.fund.p)) return false;
+    if(NW.filter === "etf" && !nwIsEtf(x)) return false;
     if(NW.src && x.s !== NW.src) return false;
     if(q && ![x.ja, x.ti, x.sum, x.cat, nwFeed(x.s).n].some(s=>String(s || "").toLowerCase().includes(q))) return false;
     return true;
@@ -3123,7 +3127,7 @@ $("#tab-news").addEventListener("click", ev=>{
 $("#nwQ").addEventListener("input", ev=>{ NW.q = ev.target.value; NW.shown = NW_SHOW; renderNews(); });
 /* ---- ニュースタブの上: 🗳 ガバナンス投票 (Snapshot) と 🏛 SEC の届出 (サーバーの action=snap / action=sec) ---- */
 const SN = { data: null, spaces: null, loading: false, tried: false, error: "", filter: "active", tag: "", msg: "" };
-const SE = { data: null, ciks: null, loading: false, tried: false, error: "", filter: "all", msg: "" };
+const SE = { data: null, ciks: null, loading: false, tried: false, error: "", filter: "all", msg: "", app: { busy: false, err: "", rows: null, at: 0, post: null, p: null } };
 const SN_FILTERS = [["active", "投票中"], ["upcoming", "これから"], ["recent", "最近終わった"]];
 const SN_TAGS = ["トークン配布", "手数料", "トレジャリー", "パラメータ変更", "その他"];
 const SN_MONEY = ["トークン配布", "手数料", "トレジャリー"];
@@ -3177,9 +3181,77 @@ function loadSnap(force){
   return sxLoad(SN, force, { action: "snap", key: "sn_cache_v1", box: "#snList", info: "#snInfo", take: d=>d.snap,
     save: d=>({ snap: d.snap, spaces: d.spaces || null }), restore: c=>{ SN.data = c.snap; if(c.spaces) SN.spaces = c.spaces; }, render: ()=>renderSnap() });
 }
-function loadSec(force){
-  return sxLoad(SE, force, { action: "sec", key: "se_cache_v1", box: "#seEtf", info: "#seInfo", take: d=>d.sec,
+async function loadSec(force){
+  await sxLoad(SE, force, { action: "sec", key: "se_cache_v1", box: "#seEtf", info: "#seInfo", take: d=>d.sec,
     save: d=>({ sec: d.sec, ciks: d.ciks || null }), restore: c=>{ SE.data = c.sec; if(c.ciks) SE.ciks = c.ciks; }, render: ()=>renderSec() });
+  seAppMaybe();
+}
+/* ---- 会社の届出をアプリが SEC から直接読む (サーバーが SEC に断られた時)。
+   data.sec.gov は CORS を許していて、ブラウザからは読める (2026-12-07 に確かめた)。efts.sec.gov (ETF の全文検索) は CORS で読めない。
+   ふつうの fetch(url) だけ (クッキー・独自のヘッダーは付けない)。1社ずつ 150ms あけて、この端末で30分に1回まで (se_app_at)。読んだものは pmSecCos でサーバーへ */
+const SE_CO_FORMS = /^(8-K|8-K\/A|10-Q|10-Q\/A|10-K|10-K\/A|S-1|S-1\/A|424B[1-8]|SC 13[DG](\/A)?|SCHEDULE 13[DG](\/A)?)$/;
+const SE_APP_EVERY = 30 * 60000, SE_APP_GAP = 150, SE_APP_STALE = 12 * 3600000;
+function seAppNeed(d){
+  if(!d) return false;
+  if(d.parts && d.parts.cos === "blocked") return true;
+  if(!Array.isArray(d.cos) || !d.cosFrom || !d.cosFrom.at) return true;
+  return Date.now() - d.cosFrom.at > SE_APP_STALE;
+}
+function seDocUrl(cik, adsh, doc){
+  const c = String(Number(cik)), a = String(adsh || "").replace(/-/g, "");
+  if(!/^\d{1,10}$/.test(c) || !/^\d{18}$/.test(a)) return "";
+  return `https://www.sec.gov/Archives/edgar/data/${c}/${a}/` + (/^[\w.\-]{1,120}$/.test(String(doc || "")) ? String(doc) : "");
+}
+/** submissions の JSON (filings.recent は同じ長さの配列の組) → 直近30日・見ている種類の届出 (20件まで) */
+function seParseSubs(cik, j){
+  const r = j && j.filings && j.filings.recent;
+  if(!r || !Array.isArray(r.accessionNumber)) throw new Error("形が違います");
+  const name = (String(j.name || "").slice(0, 80) + (Array.isArray(j.tickers) && j.tickers[0] ? ` (${String(j.tickers[0]).slice(0, 10)})` : "")).trim();
+  const start = sxJstDay(Date.now() - 30 * 86400000), out = [];
+  for(let i = 0; i < r.accessionNumber.length && out.length < 20; i++){
+    const d = String((r.filingDate || [])[i] || ""), form = String((r.form || [])[i] || ""), adsh = String(r.accessionNumber[i] || "");
+    let doc = String((r.primaryDocument || [])[i] || "");
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d) || d < start || form.length > 20 || !SE_CO_FORMS.test(form) || !/^\d{10}-\d{2}-\d{6}$/.test(adsh)) continue;
+    if(!/^[\w.\-]{1,120}$/.test(doc)) doc = "";
+    out.push({ d, form, adsh, doc, desc: String((r.primaryDocDescription || [])[i] || "").replace(/\s+/g, " ").trim().slice(0, 80) });
+  }
+  return { cik: String(Number(cik)), name, filings: out };
+}
+function seAppMaybe(){
+  const d = SE.data;
+  if(SE.app.busy || !seAppNeed(d)) return null;
+  const last = Number(pmLS.get("se_app_at", 0)) || 0;
+  if(last && Date.now() - last < SE_APP_EVERY) return null;
+  const ciks = (SE.ciks || ((d && d.ciks) || []).map(x=>x.cik)).map(String).filter(c=>/^\d{1,10}$/.test(c) && Number(c)).slice(0, 30);
+  if(!ciks.length) return null;
+  pmLS.set("se_app_at", Date.now());
+  SE.app.p = seAppFetch(ciks);
+  return SE.app.p;
+}
+async function seAppFetch(ciks){
+  SE.app.busy = true; SE.app.err = "";
+  const got = [];
+  try{
+    for(let i = 0; i < ciks.length; i++){
+      if(i) await new Promise(r=>setTimeout(r, SE_APP_GAP));
+      try{
+        const r = await fetch(`https://data.sec.gov/submissions/CIK${("0000000000" + ciks[i]).slice(-10)}.json`);
+        if(!r || !r.ok) throw new Error("HTTP " + (r && r.status));
+        got.push(seParseSubs(ciks[i], await r.json()));
+      }catch(e){ /* CORS・通信の失敗。この会社は飛ばす */ }
+    }
+    if(!got.length){ SE.app.err = "SEC から読めませんでした"; renderSec(); return; }
+    const names = Object.fromEntries(((SE.data && SE.data.ciks) || []).map(x=>[x.cik, x.n]));
+    const rows = [];
+    got.forEach(c=>c.filings.forEach(f=>rows.push({ d: f.d, form: f.form, name: c.name || names[c.cik] || "CIK " + c.cik, cik: c.cik, adsh: f.adsh, desc: f.desc, url: seDocUrl(c.cik, f.adsh, f.doc) })));
+    const mine = new Set(got.map(c=>c.cik));
+    const keep = ((SE.data && SE.data.cos) || []).filter(x=>!mine.has(String(x.cik)));
+    SE.app.rows = rows; SE.app.at = Date.now();
+    SE.data = Object.assign({}, SE.data, { cos: keep.concat(rows).sort((a, b)=>a.d < b.d ? 1 : a.d > b.d ? -1 : 0).slice(0, 200), cosFrom: { src: "app", at: Date.now() } });
+    renderSec();
+    try{ SE.app.post = await pmGasPost({ action: "pmSecCos", cos: got.map(c=>({ cik: c.cik, name: c.name, filings: c.filings })) }); }
+    catch(e){ SE.app.post = { ok: false, error: e.message }; }
+  }finally{ SE.app.busy = false; }
 }
 function snRows(){
   const d = SN.data || {};
@@ -3251,16 +3323,23 @@ function seRowHtml(x, etf){
 }
 function renderSec(){
   const d = SE.data;
+  const pt = (d && d.parts) || {};
   $("#seFilter").innerHTML = SE_FILTERS.map(([k, n])=>`<button class="chip${SE.filter === k ? " active" : ""}" data-sef="${k}">${n}</button>`).join("");
   renderSecCiks();
   if(!d) return;
-  const errs = d.errors || [];
+  /* SEC に断られた部分は「取得できず」にしない (下にやさしい説明) */
+  const errs = (d.errors || []).filter(e=>!(pt.etf === "blocked" && /^ETF/.test(e)) && !(pt.cos === "blocked" && /^会社/.test(e)));
   $("#seInfo").innerHTML = (d.at ? esc(`${nwDayLabel(d.at)} ${nwHm(d.at)} 更新`) : "") + (errs.length ? ` ・ <span class="nw-err">一部取得できず (${esc(errs.join("、"))})</span>` : "");
   $("#seRead").innerHTML = (d.read || []).length ? `<ul class="sx-read">${d.read.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>` : "";
   const etf = seRows(d.etf);
-  $("#seEtf").innerHTML = etf.length ? etf.slice(0, 60).map(x=>seRowHtml(x, true)).join("") : `<div class="empty">${SE.filter === "all" ? "この30日、ETF に関わる届出はありません。" : "条件に合う届出はありません。"}</div>`;
+  const etfNote = pt.etf === "blocked" ? `<div class="hint se-blocked">ETF の申請一覧は、SEC がこのアプリのサーバーからの検索を受け付けていないため表示できません。ETF の申請や承認のニュースは、ニュースの「🏦 ETF」で見られます <button class="btn small" type="button" data-se2nw="etf">🏦 ETF のニュースを見る</button></div>` : "";
+  $("#seFilter").style.display = pt.etf === "blocked" && !(d.etf || []).length ? "none" : "";
+  $("#seEtf").innerHTML = etfNote + (etf.length ? etf.slice(0, 60).map(x=>seRowHtml(x, true)).join("") : etfNote ? "" : `<div class="empty">${SE.filter === "all" ? "この30日、ETF に関わる届出はありません。" : "条件に合う届出はありません。"}</div>`);
   const cos = Array.isArray(d.cos) ? d.cos : [];
-  $("#seCos").innerHTML = cos.length ? cos.slice(0, 60).map(x=>seRowHtml(x, false)).join("") : `<div class="empty">見張っている会社の、この30日の届出はありません。</div>`;
+  const coNote = SE.app.err && pt.cos === "blocked" ? `<div class="hint se-blocked">${esc(SE.app.err)}。少し時間をおいて、もう一度開いてください。</div>`
+    : d.cosFrom && d.cosFrom.src === "app" ? `<div class="hint se-blocked">会社の届出は、このアプリが SEC から直接読みました${SE.app.busy ? " (読み込み中…)" : ""}。</div>`
+    : SE.app.busy ? `<div class="hint se-blocked"><span class="spin"></span> 会社の届出を SEC から読んでいます…</div>` : "";
+  $("#seCos").innerHTML = coNote + (cos.length ? cos.slice(0, 60).map(x=>seRowHtml(x, false)).join("") : `<div class="empty">見張っている会社の、この30日の届出はありません。</div>`);
 }
 function renderSecCiks(){
   const names = Object.fromEntries(((SE.data && SE.data.ciks) || []).map(x=>[x.cik, x.n]));
@@ -3296,6 +3375,7 @@ $("#sxArea").addEventListener("click", ev=>{
   if(ev.target.id === "seAddBtn"){ seAddCik(); return; }
   if(ev.target.id === "snReload"){ loadSnap(true); return; }
   if(ev.target.id === "seReload"){ loadSec(true); return; }
+  const nv = ev.target.closest("[data-se2nw]"); if(nv){ NW.filter = nv.dataset.se2nw; NW.shown = NW_SHOW; nwSaveUi(); if(NW.data) renderNews(); else loadNews(); const l = $("#nwList"); if(l && l.scrollIntoView) l.scrollIntoView({ block: "start" }); return; }
 });
 $("#snAdd").addEventListener("keydown", ev=>{ if(ev.key === "Enter") snAddSpace(); });
 $("#seAdd").addEventListener("keydown", ev=>{ if(ev.key === "Enter") seAddCik(); });
@@ -4954,6 +5034,8 @@ function hiSignals(){
     if(c != null && Math.abs(c) >= 1) add("dom", "btc", hiScale(c, 1), "🧭", `BTC の占める割合が7日で${c > 0 ? "上がりました" : "下がりました"}`, `いま ${(CG.data.global || {}).btcDom}% ・ 7日で ${cgPt(c)}`, "flow"); }
   /* ニュース: 12時間以内の公式発表 (🏛) で、重要度 3 */
   nwItems().filter(x=>x.sc >= 3 && nwFeed(x.s).off && now - x.t < 12 * 3600000).forEach(x=>add("news", x.id || x.l || nwTitle(x), 60, "🏛", nwTitle(x), `${nwFeed(x.s).n} ・ ${nwAgo(x.t)}${x.sum ? " ・ " + x.sum : ""}`, "news"));
+  /* ETF のニュース: 24時間以内で、SEC の公式発表 (🏛) か重要度 3 */
+  nwItems().filter(x=>nwIsEtf(x) && now - x.t < 24 * 3600000 && now >= x.t - 3600000 && (x.s === "sec" || x.sc >= 3)).forEach(x=>add("etfnews", x.id || x.l || nwTitle(x), x.s === "sec" ? 62 : 56, "🏦", `ETF のニュース: ${nwTitle(x)}`, `${nwFeed(x.s).off ? "🏛 " : ""}${nwFeed(x.s).n} ・ ${nwAgo(x.t)}${x.sum ? " ・ " + x.sum : ""}`, "news"));
   /* オンチェーン: 手数料・難易度調整・ハッシュレート・MVRV・L2 */
   chSignals(add);
   /* ガバナンス投票・SEC の届出 */

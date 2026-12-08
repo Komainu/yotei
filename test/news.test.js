@@ -596,3 +596,55 @@ test('アプリ: 通知の設定に「📰 ニュース」(オン/オフと重�
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
+
+/* ---------- 🏦 ETF の絞り込み (2026-12 update40) ---------- */
+function etfNewsData(now) {
+  const it = (id, hAgo, s, ti, o) => Object.assign({ id, t: now - hAgo * H, s, ti, l: 'https://example.com/' + id }, o || {});
+  return {
+    ok: true, ai: true,
+    feeds: [{ k: 'sec', n: 'SEC', off: true }, { k: 'coindesk', n: 'CoinDesk', off: false }, { k: 'frb', n: 'FRB', off: true }],
+    news: { at: now, errors: [], items: [
+      it('e1', 1, 'sec', 'SEC Approves Rule Change for Spot Ether ETFs', { ja: 'SEC がイーサリアム現物 ETF の規則変更を承認', sc: 2, cat: '規制' }),
+      it('e2', 2, 'coindesk', 'BlackRock files S-1 for staked ETH product', { ja: 'ブラックロックがステーキングの上場投資信託を申請', sc: 3, cat: 'その他' }),
+      it('e3', 3, 'coindesk', 'Pension fund buys MSTR shares', { ja: '年金基金が MSTR 株を購入', sc: 1, cat: 'ETF・機関投資家' }),
+      it('e4', 4, 'coindesk', 'Nasdaq files 19b-4 for SOL product', { sc: 2 }),
+      it('e5', 5, 'coindesk', 'Netflix stock falls; Bitcoin steady', { ja: 'ネットフリックス株が下落', sc: 3, cat: '暗号資産市場' }),
+      it('e6', 6, 'coindesk', 'Exchange applies for license', { ja: '取引所が免許を申請し承認される', sc: 3, cat: '規制' }),
+      it('e7', 30, 'coindesk', 'Old: Bitcoin ETF outflows', { ja: '古い: ビットコイン ETF から流出', sc: 3, cat: 'ETF・機関投資家' }),
+      it('e8', 7, 'coindesk', 'ETP issuer lists XRP product', { ja: 'XRP の ETP が上場', sc: 2, cat: 'その他' }),
+    ] },
+  };
+}
+test('アプリ: ニュースの絞り込み「🏦 ETF」(分野 ETF・機関投資家・題の ETF/ETP/上場投資信託/19b-4)。選んだ絞り込みは覚える', async () => {
+  const { gas, clock } = world();
+  const app = await openNews(gas, clock);
+  try {
+    app.run('NW.data = ' + JSON.stringify(etfNewsData(clock.now)) + '; renderNews()');
+    const chips = [...app.doc.querySelectorAll('#nwFilter [data-nwf]')].map(b => [b.dataset.nwf, b.textContent]);
+    assert.deepEqual(chips.find(c => c[0] === 'etf'), ['etf', '🏦 ETF']);
+    app.doc.querySelector('#nwFilter [data-nwf="etf"]').click();
+    const ids = [...app.doc.querySelectorAll('#nwList .nw-row')].map(r => r.querySelector('a.nw-tl').getAttribute('href').split('/').pop());
+    assert.deepEqual(ids, ['e1', 'e2', 'e3', 'e4', 'e8', 'e7'], 'Netflix (etf を含む言葉) と ETF の言葉が無い「申請・承認」は入らない');
+    assert.equal(JSON.parse(app.win.localStorage.getItem('pm_ui_v1')).nw, 'etf');
+    assert.equal(app.run('nwIsEtf({ ti: "Spot bitcoin fund files S-1" })'), false, 'S-1・spot だけでは入らない');
+    assert.equal(app.run('nwIsEtf({ ti: "Spot bitcoin ETF files S-1" })'), true);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+  const again = await openNews(gas, clock, { pm_ui_v1: { nw: 'etf' } });
+  try { assert.equal(again.run('NW.filter'), 'etf', '次に開いた時も ETF'); } finally { again.close(); }
+});
+
+test('アプリ: 今日の注目 — 24時間以内の ETF のニュースで、SEC の公式発表 (🏛) か重要度3', async () => {
+  const { gas, clock } = world();
+  const app = await openNews(gas, clock);
+  try {
+    app.run('NW.data = ' + JSON.stringify(etfNewsData(clock.now)));
+    const rows = app.run('JSON.stringify(hiSignals().filter(x => x.kind === "etfnews"))');
+    const got = JSON.parse(rows);
+    assert.deepEqual(got.map(x => x.subj), ['e1', 'e2'], 'SEC の公式 (重要度2でも) と重要度3。30時間前・ETF でないものは出さない');
+    assert.match(got[0].title, /^ETF のニュース: SEC がイーサリアム現物 ETF の規則変更を承認$/);
+    assert.match(got[0].sub, /🏛 SEC/);
+    assert.equal(got[0].jump, 'news');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});

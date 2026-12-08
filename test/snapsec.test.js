@@ -363,7 +363,8 @@ test('SEC の届出: 落ちた部分は前回のまま errors。全部落ちた�
   let r = w.gas.get({ action: 'sec' });
   assert.deepEqual(r.sec.errors, ['ETF の検索']);
   assert.equal(r.sec.etf.length, 6, 'ETF は前回のまま');
-  assert.equal(r.error, null, '会社は取れたので失敗ではない');
+  assert.deepEqual(J(r.sec.parts), { etf: 'error', cos: 'ok' }, 'ETF の失敗 (5xx) で会社は止まらない');
+  assert.match(r.error, /ETF の検索: HTTP 500/, '思わぬ失敗 (5xx) は見張りの失敗にする');
   w.se.down.efts = false; w.se.down['cik:1050446'] = true;
   w.clock.tick(12 * H);
   r = w.gas.get({ action: 'sec' });
@@ -832,21 +833,25 @@ test('SEC の名乗り: 保存した後の最初の pmSideJobs_ で sec が動�
   assert.equal(w.se.calls[0].ua, UA_SAVED);
 });
 
-test('SEC の名乗り: 健康の文 — 403 で名乗り無しなら入力の案内、名乗りありなら Google のサーバーの可能性。メールは出さない', () => {
+test('SEC の名乗り: 403 は見張りの失敗にしない。doGet の note に名乗りの案内 (名乗り無しなら入力の案内、ありなら Google のサーバーの可能性)。メールは出さない', () => {
   const w = secWorld({ se: { down: { efts: true, subs: true }, status: 403 } });
   w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
   let h = healthK(w);
-  assert.equal(h.st, 'error');
-  assert.match(h.err, /HTTP 403/);
-  assert.ok(h.err.includes('設定の『🏛 SEC への名乗り』にメールアドレスを入れてください'), h.err);
+  assert.equal(h.st, 'ok', '断られただけなら見張りは ok');
+  let d = w.gas.get({ action: 'sec', key: KEY });
+  assert.equal(d.ok, true);
+  assert.equal(d.error, null);
+  assert.deepEqual(J(d.sec.parts), { etf: 'blocked', cos: 'blocked' });
+  assert.ok(d.note.includes('設定の『🏛 SEC への名乗り』にメールアドレスを入れてください'), d.note);
+  assert.ok(d.note.includes('アプリが代わりに SEC から読みます'), d.note);
   w.gas.post({ key: KEY, action: 'pmConfig', secContact: MAIL });
   w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
   h = healthK(w);
-  assert.ok(h.err.includes('名乗りを入れても断られています。SEC が Google のサーバーからの接続を受け付けていない可能性があります'), h.err);
-  assert.ok(!h.err.includes('メールアドレスを入れてください'));
-  assert.ok(!h.err.includes('example.com'));
-  const d = w.gas.get({ action: 'sec', key: KEY });
-  assert.match(d.error, /^SEC \(EDGAR\) に接続できません \(HTTP 403\)/);
+  assert.equal(h.st, 'ok');
+  d = w.gas.get({ action: 'sec', key: KEY });
+  assert.ok(d.note.includes('名乗りを入れても断られています。SEC が Google のサーバーからの接続を受け付けていない可能性があります'), d.note);
+  assert.ok(!d.note.includes('メールアドレスを入れてください'));
+  assert.ok(!JSON.stringify(d).includes('example.com'));
 });
 
 test('アプリ: SEC への名乗りのカード (設定・CoinGecko の次)。保存で secContact を送り、登録済みと出て、入力欄は空に戻る。端末に残さない。消せる', async () => {
@@ -883,6 +888,289 @@ test('アプリ: SEC への名乗りのカード (設定・CoinGecko の次)。�
     for (let i = 0; i < 4; i++) await app.settle();
     assert.match(app.text('#secUaResult'), /メールアドレスの形にしてください/);
     assert.equal(w.gas.props.getProperty('SEC_UA'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+/* ---- 2026-12 update40: SEC に断られた時 (ETF の検索の一時停止・部分ごとの状態・アプリからの会社の届出) ---- */
+const secDay = (w, ago) => new Date(w.clock.now - (ago || 0) * DAY + 9 * H).toISOString().slice(0, 10);
+const appCos = (w, o) => [{ cik: '1679788', name: 'Coinbase Global, Inc. (COIN)', filings: [
+  { d: secDay(w, 0), form: '8-K', adsh: '0001679788-26-777001', doc: 'coin-8k_2026.htm', desc: 'CURRENT REPORT' },
+  { d: secDay(w, 3), form: '10-Q', adsh: '0001679788-26-777002', doc: 'coin-10q.htm', desc: '' },
+  { d: secDay(w, 45), form: '10-Q', adsh: '0001679788-26-777003', doc: 'old.htm', desc: '' },
+].concat((o && o.more) || []) }];
+
+test('SEC の届出: ETF の検索が 403 でも会社は取る (別々)。parts = 部分ごとの状態。断られたら残りの言葉は頼まない。見張りは ok', () => {
+  const w = secWorld({ se: { down: { efts: true }, status: 403 } });
+  w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
+  const efts = w.se.calls.filter(c => c.kind === 'efts'), subs = w.se.calls.filter(c => c.kind === 'subs');
+  assert.equal(efts.length, 1, '断られたら同じ回の残りの4つは頼まない (やり直しもしない)');
+  assert.equal(subs.length, 8, '会社は8社とも取る (余った回数で)');
+  const d = w.gas.get({ action: 'sec', key: KEY });
+  assert.deepEqual(J(d.sec.parts), { etf: 'blocked', cos: 'ok' });
+  assert.ok(d.sec.cos.length > 0);
+  assert.equal(d.sec.cosFrom.src, 'server');
+  assert.deepEqual(d.sec.errors, ['ETF の検索']);
+  assert.equal(d.error, null);
+  assert.match(d.note, /ETF の検索は SEC に断られました \(HTTP 403\)/);
+  assert.equal(healthK(w).st, 'ok', '断られただけなら見張りの失敗にしない');
+  // 会社だけが断られた
+  const z = secWorld({ se: { down: { subs: true }, status: 403 } });
+  z.gas.ctx.hbRun_('sec', z.gas.ctx.secRecord_);
+  assert.equal(z.se.calls.filter(c => c.kind === 'subs').length, 1, '会社も断られたら残りは頼まない');
+  const e = z.gas.get({ action: 'sec', key: KEY });
+  assert.deepEqual(J(e.sec.parts), { etf: 'ok', cos: 'blocked' });
+  assert.equal(e.sec.etf.length, 6);
+  assert.ok(e.note.includes('アプリが代わりに SEC から読みます') && e.note.includes('設定の『🏛 SEC への名乗り』にメールアドレスを入れてください'), e.note);
+  assert.equal(healthK(z).st, 'ok');
+});
+
+test('SEC の届出: 会社の思わぬ失敗 (5xx) は見張りの error。ETF は進む', () => {
+  const w = secWorld({ se: { down: { subs: true }, status: 503 } });
+  w.gas.ctx.hbRun_('sec', w.gas.ctx.secRecord_);
+  const h = healthK(w);
+  assert.equal(h.st, 'error');
+  assert.match(h.err, /会社の届出: HTTP 503/);
+  const d = file(w.gas, 'sec-latest.json');
+  assert.deepEqual(d.parts, { etf: 'ok', cos: 'error' });
+  assert.equal(d.etf.length, 6, 'ETF は取れている');
+});
+
+test('SEC の届出: ETF の検索が3回続けて断られたら止める (SEC_ETF_OFF)。7日たったら1回だけ確かめ、通れば元に戻る', () => {
+  const w = secWorld({ se: { down: { efts: true }, status: 403 } });
+  const effs = () => w.se.calls.filter(c => c.kind === 'efts').length;
+  for (let i = 0; i < 3; i++) { w.gas.ctx.secRecord_(); w.clock.tick(6 * H); }
+  assert.equal(effs(), 3);
+  const off = JSON.parse(w.gas.props.getProperty('SEC_ETF_OFF'));
+  assert.equal(off.n, 3);
+  assert.ok(off.off > 0, '止めた時刻');
+  let d = w.gas.get({ action: 'sec', key: KEY, force: '1' });
+  assert.equal(effs(), 3, '止めている間は頼まない');
+  assert.equal(d.sec.parts.etf, 'blocked');
+  assert.ok(d.note.includes('ETF の検索は SEC に断られているため止めています (7日ごとに再確認)'), d.note);
+  assert.ok(d.sec.etfOff && d.sec.etfOff.since && d.sec.etfOff.next);
+  assert.equal(d.sec.etf.length, 0);
+  assert.equal(healthK(w).st === 'error', false);
+  for (let i = 0; i < 20; i++) { w.clock.tick(6 * H); w.gas.ctx.secRecord_(); }   // 5日
+  assert.equal(effs(), 3);
+  w.clock.tick(2 * DAY);   // 7日を過ぎた
+  w.gas.ctx.secRecord_();
+  assert.equal(effs(), 4, '7日ごとに1回だけ確かめる');
+  w.clock.tick(6 * H); w.gas.ctx.secRecord_();
+  assert.equal(effs(), 4, 'まだ断られているので、また7日止める');
+  w.clock.tick(7 * DAY);
+  w.se.down.efts = false;
+  w.gas.ctx.secRecord_();
+  assert.equal(effs(), 9, '通ったら5つの言葉を全部');
+  assert.equal(w.gas.props.getProperty('SEC_ETF_OFF'), null, '元に戻る');
+  d = w.gas.get({ action: 'sec', key: KEY });
+  assert.equal(d.sec.parts.etf, 'ok');
+  assert.equal(d.sec.etf.length, 6);
+  assert.equal(d.note, null);
+});
+
+test('SEC の届出: アプリからの会社の届出 (pmSecCos)。合言葉・形の確かめ・10分に1回・断られた時か12時間より古い時だけ受け取る (src app)', () => {
+  const w = secWorld({ se: { down: { subs: true }, status: 403 } });
+  w.gas.ctx.secRecord_();
+  assert.equal(w.gas.post({ action: 'pmSecCos', cos: appCos(w) }).needKey, true, '合言葉が要る');
+  const bad = (f, co) => { const c = appCos(w); Object.assign(c[0].filings[0], f || {}); Object.assign(c[0], co || {}); return w.gas.post({ key: KEY, action: 'pmSecCos', cos: c }); };
+  for (const [f, co, re] of [
+    [null, { cik: '12345678901' }, /CIK/], [null, { cik: 'COIN' }, /CIK/], [null, { cik: '0' }, /CIK/],
+    [{ form: '4' }, null, /種類/], [{ form: '8-K<script>' }, null, /種類/], [{ form: 'X'.repeat(21) }, null, /種類/],
+    [{ d: '2026/12/07' }, null, /日付/], [{ d: '' }, null, /日付/],
+    [{ adsh: '0001679788-26-77700' }, null, /受付番号/], [{ adsh: '../../etc' }, null, /受付番号/],
+    [{ doc: '../x.htm' }, null, /ファイル名/], [{ doc: 'a b.htm' }, null, /ファイル名/], [{ doc: 'x'.repeat(121) }, null, /ファイル名/],
+  ]) {
+    const r = bad(f, co);
+    assert.equal(r.ok, false, JSON.stringify([f, co]));
+    assert.match(r.error, re);
+  }
+  assert.equal(w.gas.post({ key: KEY, action: 'pmSecCos', cos: [{ cik: '1', filings: Array.from({ length: 21 }, () => appCos(w)[0].filings[0]) }] }).ok, false, '1社20件まで');
+  assert.equal(w.gas.post({ key: KEY, action: 'pmSecCos', cos: Array.from({ length: 31 }, (_, i) => ({ cik: String(i + 1), filings: [] })) }).ok, false, '30社まで');
+  assert.equal(w.gas.props.getProperty('SEC_APP_AT'), null, '形が違えば何も控えない');
+  assert.ok(!file(w.gas, 'sec-latest.json').cos.length);
+  let r = w.gas.post({ key: KEY, action: 'pmSecCos', cos: appCos(w).concat([{ cik: '999', name: 'Not watched', filings: [] }]) });
+  assert.deepEqual(J(r), { ok: true, used: true, n: 2 });
+  const d = file(w.gas, 'sec-latest.json');
+  assert.equal(d.cosFrom.src, 'app');
+  assert.equal(d.cosFrom.at, w.clock.now);
+  assert.deepEqual(d.cos.map(x => [x.form, x.name, x.url]), [
+    ['8-K', 'Coinbase Global, Inc. (COIN)', 'https://www.sec.gov/Archives/edgar/data/1679788/000167978826777001/coin-8k_2026.htm'],
+    ['10-Q', 'Coinbase Global, Inc. (COIN)', 'https://www.sec.gov/Archives/edgar/data/1679788/000167978826777002/coin-10q.htm'],
+  ], '30日より前は入れない・見張っていない会社は使わない');
+  assert.equal(d.parts.cos, 'blocked', '状態はサーバーのまま');
+  assert.ok(d.read.some(x => /Coinbase Global, Inc\. \(COIN\): 8-K/.test(x)), '読み取りにも入る');
+  // 10分に1回
+  w.clock.tick(5 * 60000);
+  r = w.gas.post({ key: KEY, action: 'pmSecCos', cos: appCos(w) });
+  assert.equal(r.ok, false); assert.equal(r.rate, true);
+  // サーバーが自分で読めた (12時間以内) なら使わない
+  w.se.down.subs = false;
+  w.clock.tick(6 * H); w.gas.ctx.secRecord_();
+  assert.equal(file(w.gas, 'sec-latest.json').cosFrom.src, 'server');
+  w.clock.tick(11 * 60000);
+  r = w.gas.post({ key: KEY, action: 'pmSecCos', cos: appCos(w) });
+  assert.deepEqual([r.ok, r.used], [true, false]);
+  assert.equal(file(w.gas, 'sec-latest.json').cosFrom.src, 'server');
+  // 12時間より古くなったら受け取る
+  w.se.down.subs = true; w.se.down.efts = true;   // 403 の代わりに… (status 403 なので blocked)
+  w.clock.tick(13 * H);
+  r = w.gas.post({ key: KEY, action: 'pmSecCos', cos: appCos(w) });
+  assert.deepEqual([r.ok, r.used], [true, true]);
+});
+
+test('SEC の届出: アプリからの会社の 8-K も通知 (sec8k)。1件1回。毎朝のまとめ・レポートにも入る', () => {
+  const w = secWorld({ se: { down: { subs: true }, status: 403 } });
+  w.gas.ctx.secRecord_();   // 初めての回 (覚えるだけ)
+  w.gas.post({ key: KEY, action: 'pmConfig', notify: { sec8k: true } });
+  assert.equal(secMails(w.gas).length, 0);
+  w.gas.post({ key: KEY, action: 'pmSecCos', cos: appCos(w) });
+  let m = secMails(w.gas);
+  assert.equal(m.length, 1);
+  assert.match(m[0].body, /・見張っている会社: Coinbase Global, Inc\. \(COIN\)\n  8-K = 重要な出来事の報告/);
+  assert.match(m[0].body, /https:\/\/www\.sec\.gov\/Archives\/edgar\/data\/1679788\/000167978826777001\/coin-8k_2026\.htm/);
+  w.clock.tick(31 * 60000);
+  w.gas.post({ key: KEY, action: 'pmSecCos', cos: appCos(w) });
+  w.clock.tick(6 * H); w.gas.ctx.secRecord_();
+  assert.equal(secMails(w.gas).length, 1, '同じ届出は1回だけ');
+  const dg = digest(w.gas);
+  assert.match(dg.body, /■■ SEC の届出[\s\S]*Coinbase Global, Inc\. \(COIN\) — 8-K 重要な出来事の報告/);
+  const t = w.gas.get({ key: KEY, action: 'report', days: '7', parts: 'sec' }).text;
+  assert.match(t, /\| \d{4}-\d\d-\d\d \| 8-K \| 重要な出来事の報告 \| Coinbase Global, Inc\. \(COIN\) \| - \|/);
+});
+
+/* ---- アプリが会社の届出を data.sec.gov から直接読む (サーバーが断られた時) ---- */
+function browserSec(w, o) {
+  o = o || {};
+  const se = secFetch(w.clock, { extraCos: o.extraCos });
+  const calls = [];
+  let inflight = 0, maxIn = 0;
+  const f = async (url, init) => {
+    if (!/^https:\/\/data\.sec\.gov\//.test(url)) throw new TypeError('offline');
+    calls.push({ url, init, t: Date.now() });
+    inflight++; maxIn = Math.max(maxIn, inflight);
+    await new Promise(r => setTimeout(r, 5));
+    inflight--;
+    if (o.cors) throw new TypeError('Failed to fetch');
+    const r = se(url, { headers: { 'User-Agent': 'browser' } });
+    let body = JSON.parse(r.getContentText());
+    if (o.mutate) body = o.mutate(url, body);
+    return { ok: r.getResponseCode() === 200, status: r.getResponseCode(), json: async () => JSON.parse(JSON.stringify(body)) };
+  };
+  f.calls = calls; f.max = () => maxIn;
+  return f;
+}
+const openSecApp = async (w, f, storage) => {
+  const app = await openApp({ clock: w.clock, gas: w.gas, fetch: f, storage, state: { projects: [], settings: { gasUrl: GAS_URL, gasKey: KEY, gasAuto: false }, deleted: {} } });
+  app.run('switchTab("news")');
+  for (let i = 0; i < 6; i++) await app.settle();
+  if (app.run('SE.app.p')) await app.run('SE.app.p');
+  for (let i = 0; i < 4; i++) await app.settle();
+  app.doc.querySelector('#seBox').open = true;
+  return app;
+};
+const secPosts = app => app.requests.filter(x => x.init && x.init.body && /pmSecCos/.test(x.init.body)).map(x => JSON.parse(x.init.body));
+
+test('アプリ: サーバーの会社の届出が断られていたら (parts.cos blocked)、アプリが data.sec.gov を1社ずつ読み (150ms おき・30分に1回)、表示して pmSecCos で送る', async () => {
+  const w = secWorld({ se: { down: { subs: true }, status: 403 } });
+  w.gas.ctx.secRecord_();
+  const f = browserSec(w);
+  const app = await openSecApp(w, f);
+  try {
+    assert.deepEqual(f.calls.map(c => c.url.match(/CIK(\d+)\.json$/)[1]), ['0001679788', '0001050446', '0001876042', '0001783879', '0001859392', '0002055592', '0001507605', '0001167419'], '見張っている会社を10桁で');
+    assert.ok(f.calls.every(c => c.init === undefined), 'ふつうの fetch(url) だけ (ヘッダー・クッキーの指定なし)');
+    assert.equal(f.max(), 1, '1社ずつ順番に');
+    for (let i = 1; i < f.calls.length; i++) assert.ok(f.calls[i].t - f.calls[i - 1].t >= 140, 'あいだ150ms');
+    const rows = [...app.doc.querySelectorAll('#seCos .se-row')];
+    assert.ok(rows.length >= 7);
+    const coin = rows.find(r => r.dataset.adsh === '0001679788-26-000101');
+    assert.match(coin.textContent.replace(/\s+/g, ' '), /8-K 重要な出来事の報告 Coinbase Global, Inc\. \(COIN\)/);
+    assert.equal(coin.querySelector('a').getAttribute('href'), 'https://www.sec.gov/Archives/edgar/data/1679788/000167978826000101/doc1.htm');
+    assert.match(app.text('#seCos'), /このアプリが SEC から直接読みました/);
+    assert.ok(!/取得できず/.test(app.text('#seInfo')), '断られた部分は「取得できず」にしない');
+    const posts = secPosts(app);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].key, KEY, '合言葉つき');
+    assert.equal(posts[0].cos.length, 8);
+    assert.deepEqual(posts[0].cos[0].filings.map(x => x.form), ['8-K', 'SC 13G/A'], 'Form 4・30日より前は送らない');
+    assert.deepEqual(J(posts[0].cos[0].filings[0]), { d: '2026-12-05', form: '8-K', adsh: '0001679788-26-000101', doc: 'doc1.htm', desc: '8-K' });
+    assert.equal(app.run('SE.app.post.used'), true);
+    const sv = file(w.gas, 'sec-latest.json');
+    assert.equal(sv.cosFrom.src, 'app');
+    assert.ok(sv.cos.some(x => x.adsh === '0001679788-26-000101' && x.url === 'https://www.sec.gov/Archives/edgar/data/1679788/000167978826000101/doc1.htm'));
+    assert.ok(app.win.localStorage.getItem('se_app_at'));
+    // 今日の注目: ETF の合図はそのまま (会社はアプリのデータ)
+    assert.ok(JSON.parse(app.run('JSON.stringify(hiSignals())')).some(x => x.kind === 'sec' && /Yorkville/.test(x.title)));
+    // 30分に1回
+    w.clock.tick(10 * 60000);
+    await app.run('loadSec(true)');
+    for (let i = 0; i < 4; i++) await app.settle();
+    assert.equal(f.calls.length, 8, '30分以内は読まない');
+    w.clock.tick(21 * 60000);
+    await app.run('loadSec(true)');
+    if (app.run('SE.app.p')) await app.run('SE.app.p');
+    assert.equal(f.calls.length, 16, '30分たったらもう一度');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('アプリ: 会社の届出が取れていれば (12時間以内) SEC は読まない。前回の時刻が端末にあれば30分は読まない', async () => {
+  const w = secWorld();
+  w.gas.ctx.secRecord_();
+  const f = browserSec(w);
+  const app = await openSecApp(w, f);
+  try {
+    assert.equal(f.calls.length, 0);
+    assert.equal(secPosts(app).length, 0);
+  } finally { app.close(); }
+  const z = secWorld({ se: { down: { subs: true }, status: 403 } });
+  z.gas.ctx.secRecord_();
+  const g = browserSec(z);
+  const app2 = await openSecApp(z, g, { se_app_at: z.clock.now - 5 * 60000 });
+  try { assert.equal(g.calls.length, 0, '別の画面で5分前に読んだ'); } finally { app2.close(); }
+});
+
+test('アプリ: SEC から読めない (CORS) なら会社の部分だけ「SEC から読めませんでした」。ETF は断られていれば説明の1行とボタン (ニュースの「🏦 ETF」へ)', async () => {
+  const w = secWorld({ se: { down: { subs: true, efts: true }, status: 403 } });
+  w.gas.ctx.secRecord_();
+  const f = browserSec(w, { cors: true });
+  const app = await openSecApp(w, f);
+  try {
+    assert.equal(f.calls.length, 8);
+    assert.match(app.text('#seCos'), /SEC から読めませんでした/);
+    assert.equal(secPosts(app).length, 0, '読めなければ送らない');
+    const e = txt(app, '#seEtf');
+    assert.match(e, /ETF の申請一覧は、SEC がこのアプリのサーバーからの検索を受け付けていないため表示できません。ETF の申請や承認のニュースは、ニュースの「🏦 ETF」で見られます/);
+    assert.ok(!/SEC から読めませんでした|取得できませんでした/.test(e), 'ETF の部分はエラーにしない');
+    assert.ok(!/取得できず/.test(app.text('#seInfo')));
+    app.doc.querySelector('#seEtf [data-se2nw="etf"]').click();
+    for (let i = 0; i < 3; i++) await app.settle();
+    assert.equal(app.run('NW.filter'), 'etf');
+    assert.equal(JSON.parse(app.win.localStorage.getItem('pm_ui_v1')).nw, 'etf');
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+});
+
+test('アプリ: SEC から読んだ名前・ファイル名はエスケープ。リンクは https の EDGAR だけ (ファイル名がおかしければ届出のフォルダ)', async () => {
+  const w = secWorld({ se: { down: { subs: true }, status: 403 } });
+  w.gas.ctx.secRecord_();
+  const day = new Date(w.clock.now + 9 * H).toISOString().slice(0, 10);
+  const f = browserSec(w, {
+    extraCos: { 1679788: { name: 'Coin <img src=x onerror="window.__x=1">', tickers: ['C"OIN'], f: [{ d: day, form: '8-K', adsh: '0001679788-26-555001', desc: '<b>x</b>' }, { d: day, form: '10-Q', adsh: '0001679788-26-555002' }] } },
+    mutate: (url, b) => { if (/1679788/.test(url)) { b.filings.recent.primaryDocument[0] = 'javascript:alert(1)'; b.filings.recent.primaryDocument[1] = '../../x.htm'; } return b; },
+  });
+  const app = await openSecApp(w, f);
+  try {
+    const rows = [...app.doc.querySelectorAll('#seCos .se-row')].filter(r => /^0001679788-26-55500/.test(r.dataset.adsh));
+    assert.equal(rows.length, 2);
+    assert.equal(app.doc.querySelectorAll('#seCos img').length, 0);
+    assert.match(rows[0].textContent, /Coin <img src=x onerror="window.__x=1"> \(C"OIN\)/);
+    const hrefs = rows.map(r => r.querySelector('a').getAttribute('href'));
+    assert.deepEqual(hrefs.sort(), ['https://www.sec.gov/Archives/edgar/data/1679788/000167978826555001/', 'https://www.sec.gov/Archives/edgar/data/1679788/000167978826555002/']);
+    assert.equal(app.win.__x, undefined);
+    const p = secPosts(app)[0];
+    assert.deepEqual(p.cos[0].filings.map(x => x.doc), ['', ''], 'おかしなファイル名は送らない');
+    assert.equal(app.run('SE.app.post.ok'), true, 'サーバーも受け取る');
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
