@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.19';
+const GAS_VERSION = '2026.12.20';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -194,7 +194,9 @@ function doGetInner_(e) {
   if (action === 'btcnet') {
     let d = null, err = null;
     try { d = btcnetData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
-    return json({ ok: !!d, version: GAS_VERSION, error: err || BN_LAST_ERR, btcnet: d, hist: btcnetHist_(120), feeHi: ntf_().feeHi });
+    const off = bnSrvOff_(Date.now());
+    return json({ ok: !!d, version: GAS_VERSION, error: err || BN_LAST_ERR, btcnet: d, hist: btcnetHist_(120), feeHi: ntf_().feeHi,
+      srvOff: off ? { since: off, next: off + BN_PAUSE } : null, note: off ? BN_NOTE : null });
   }
   if (action === 'cm') {
     let d = null, err = null;
@@ -205,6 +207,11 @@ function doGetInner_(e) {
     let d = null, err = null;
     try { d = l2Data_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
     return json({ ok: !!d, version: GAS_VERSION, error: err || L2_LAST_ERR, l2: d });
+  }
+  if (action === 'agent') {
+    let d = null, err = null;
+    try { d = agentData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || AG_LAST_ERR, agent: d, hist: agHist_(120) });
   }
   if (action === 'snap') {
     let d = null, err = null;
@@ -820,6 +827,7 @@ function pmDoPost_(data) {
   if (data.action === 'pmSnapSpaces') return snapSaveSpaces_(data);
   if (data.action === 'pmSecCiks') return secSaveCiks_(data);
   if (data.action === 'pmSecCos') return secSaveCos_(data);
+  if (data.action === 'pmBtcnet') return btcnetSaveApp_(data);
   return { ok: false, error: '不明な操作です' };
 }
 
@@ -5084,56 +5092,60 @@ function chMd_(t) { return Utilities.formatDate(new Date(t), 'Asia/Tokyo', 'M/d'
 // ---------- (A) ビットコインのネットワーク (mempool.space) ----------
 function btcnetCache_() { try { return JSON.parse(pmRead_('btcnet-latest.json') || 'null'); } catch (e) { return null; } }
 /** 取り直し (部分ごとに別々。落ちた部分は前回の値のまま errors に名前)。全部落ちて前回も無い時だけ投げる */
-function btcnetData_(force) {
-  BN_LAST_ERR = null;
-  const prev = btcnetCache_(), now = Date.now();
-  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : BN_TTL)) return prev;
-  const p = prev || {};
-  const d = { at: now, fees: p.fees || null, mempool: p.mempool || null, diff: p.diff || null, hash: p.hash || null, height: p.height == null ? null : p.height, read: [], errors: [] };
-  let okN = 0, firstErr = null;
-  const num = function (x) { const v = Number(x); return x == null || !isFinite(v) ? null : v; };
-  const part = function (name, fn) {
-    try { fn(); okN++; }
-    catch (e) { d.errors.push(name); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('mempool.space の' + name + 'を取得できません: ' + e); }
-  };
-  part('送金手数料', function () {
-    const j = JSON.parse(macroFetchText_(BN_API + '/v1/fees/recommended'));
+// mempool.space が Apps Script (Google のサーバー) からの問い合わせに返事をしないことがある (2026-12-13 から。6分で強制終了され、成功も失敗も控えられなかった)。
+//  BN_SRV = { t: 取りに行き始めた時刻 (終わったら 0), n: 続けて固まった回数, off: サーバーからの取得を止めた時刻 } (Script Property)
+//  前の回の t が残ったまま BN_HANG_MS を過ぎていたら「固まった」と数え、BN_HANG_N 回続いたら BN_PAUSE (7日) 止める (止めている間は取りに行かない・7日ごとに1回だけ試す)
+//  止めている間は、アプリ (ブラウザ) が mempool.space から読んだ中身を doPost pmBtcnet で受け取る (btcnetSaveApp_)
+const BN_HANG_MS = 8 * 60000, BN_HANG_N = 2, BN_PAUSE = 7 * 86400000, BN_APP_MIN = 10 * 60000;
+const BN_NOTE = 'mempool.space がこのアプリのサーバーからの問い合わせに応えないため、サーバーからの取得を止めています (7日ごとに再確認)。アプリを開いた時に、ブラウザから読んだ数字で更新します';
+function bnSrv_() { try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('BN_SRV') || '{}') || {}; } catch (e) { return {}; } }
+function bnSrvSave_(st) { PropertiesService.getScriptProperties().setProperty('BN_SRV', JSON.stringify({ t: st.t || 0, n: st.n || 0, off: st.off || 0 })); }
+/** 止めているか (止めた時刻 or 0) */
+function bnSrvOff_(now) { const st = bnSrv_(); return st.off && now - st.off < BN_PAUSE ? st.off : 0; }
+/** 中身 (raw) → d の各部分。部分ごとに形を確かめ、違えば投げる */
+const BN_PARTS = [
+  ['送金手数料', 'fees', '/v1/fees/recommended', function (j, d, num) {
     if (!j || num(j.fastestFee) == null) throw new Error('手数料の形が違います');
     d.fees = { fast: chR_(num(j.fastestFee), 1), half: chR_(num(j.halfHourFee), 1), hour: chR_(num(j.hourFee), 1), eco: chR_(num(j.economyFee), 1), min: chR_(num(j.minimumFee), 1) };
-  });
-  part('メモリプール', function () {
-    const j = JSON.parse(macroFetchText_(BN_API + '/mempool'));
+  }],
+  ['メモリプール', 'mempool', '/mempool', function (j, d, num) {
     if (!j || num(j.count) == null || num(j.vsize) == null) throw new Error('メモリプールの形が違います');
     d.mempool = { count: num(j.count), vsizeMB: chR_(num(j.vsize) / 1e6, 1), feesBtc: chR_((num(j.total_fee) || 0) / 1e8, 3) };   // vsize は vB・total_fee は sats
-  });
-  part('難易度調整', function () {
-    const j = JSON.parse(macroFetchText_(BN_API + '/v1/difficulty-adjustment'));
+  }],
+  ['難易度調整', 'diff', '/v1/difficulty-adjustment', function (j, d, num) {
     if (!j || num(j.progressPercent) == null || num(j.difficultyChange) == null) throw new Error('難易度調整の形が違います');
     d.diff = { progress: chR_(num(j.progressPercent), 1), change: chR_(num(j.difficultyChange), 2), retarget: num(j.estimatedRetargetDate),
       remainingBlocks: num(j.remainingBlocks), prev: chR_(num(j.previousRetarget), 2), next: num(j.nextRetargetHeight) };
-  });
-  part('ハッシュレート', function () {
-    const j = JSON.parse(macroFetchText_(BN_API + '/v1/mining/hashrate/3m'));
-    const s = ((j && j.hashrates) || []).filter(function (x) { return x && num(x.timestamp) && num(x.avgHashrate) > 0; })
+  }],
+  ['ハッシュレート', 'hash', '/v1/mining/hashrate/3m', function (j, d, num) {
+    const s = ((j && Array.isArray(j.hashrates) && j.hashrates) || []).filter(function (x) { return x && num(x.timestamp) && num(x.avgHashrate) > 0; })
       .map(function (x) { return [new Date(num(x.timestamp) * 1000).toISOString().slice(0, 10), chR_(num(x.avgHashrate) / 1e18, 1)]; }).slice(-90);   // H/s → EH/s
     if (!s.length) throw new Error('ハッシュレートが空でした');
     const v = s.map(function (x) { return x[1]; }), n = v.length, a7 = chAvg_(v.slice(-7));
     const cur = num(j.currentHashrate) ? chR_(num(j.currentHashrate) / 1e18, 1) : v[n - 1];
     // 1日ごとの値はぶれが大きいので、直近7日の平均を、その前の7日 (d7)・30日前の7日 (d30) の平均と比べる
     d.hash = { cur: cur, avg7: chR_(a7, 1), d7: n >= 14 ? chChg_(a7, chAvg_(v.slice(-14, -7))) : null, d30: n >= 37 ? chChg_(a7, chAvg_(v.slice(-37, -30))) : null, s: s };
-  });
-  part('ブロックの高さ', function () {
-    const h = num(String(macroFetchText_(BN_API + '/blocks/tip/height')).trim());
+  }],
+  ['ブロックの高さ', 'height', '/blocks/tip/height', function (j, d, num) {
+    const h = num(String(j == null ? '' : j).trim());
     if (!h) throw new Error('ブロックの高さが数ではありません');
     d.height = h;
+  }],
+];
+/** get(部分) が中身を返す (投げたらその部分は前回のまま) → { d, okN, firstErr } */
+function btcnetBuild_(prev, now, get) {
+  const p = prev || {};
+  const d = { at: now, fees: p.fees || null, mempool: p.mempool || null, diff: p.diff || null, hash: p.hash || null, height: p.height == null ? null : p.height, read: [], errors: [] };
+  let okN = 0, firstErr = null;
+  const num = function (x) { const v = Number(x); return x == null || x === '' || !isFinite(v) ? null : v; };
+  BN_PARTS.forEach(function (pt) {
+    try { pt[3](get(pt), d, num); okN++; }
+    catch (e) { d.errors.push(pt[0]); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); Logger.log('mempool.space の' + pt[0] + 'を取得できません: ' + e); }
   });
-  if (!okN) {
-    BN_LAST_ERR = 'mempool.space に接続できません (' + firstErr + ')';
-    if (!prev) throw new Error(BN_LAST_ERR);
-    prev.errors = d.errors; prev.errAt = now;
-    pmWrite_('btcnet-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
-    return prev;
-  }
+  return { d: d, okN: okN, firstErr: firstErr };
+}
+/** 読み取りを作り、キャッシュと日ごとの行を書く */
+function btcnetFinish_(d, now) {
   d.read = btcnetRead_(d);
   pmWrite_('btcnet-latest.json', JSON.stringify(d));
   // 日ごとの行 (日本時間の日付。その日の最後の値で上書き)
@@ -5145,6 +5157,67 @@ function btcnetData_(force) {
     pmWrite_(name, JSON.stringify(f));
   } catch (e) { Logger.log(name + ' を保存できません: ' + e); }
   return d;
+}
+function btcnetData_(force) {
+  BN_LAST_ERR = null;
+  const prev = btcnetCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : BN_TTL)) return prev;
+  const st = bnSrv_();
+  if (st.t && now - st.t > BN_HANG_MS) {   // 前の回が終わらなかった (強制終了された)
+    st.n = (st.n || 0) + 1; st.t = 0;
+    if (st.n >= BN_HANG_N) st.off = now;
+    bnSrvSave_(st);
+    Logger.log('mempool.space: 前の取得が終わりませんでした (' + st.n + '回目)' + (st.off === now ? '。サーバーからの取得を止めます' : ''));
+  }
+  if (st.off && now - st.off < BN_PAUSE) {   // 止めている間は取りに行かない
+    if (!prev) return null;
+    prev.srvOff = { since: st.off, next: st.off + BN_PAUSE }; prev.note = BN_NOTE;
+    return prev;
+  }
+  st.t = now; bnSrvSave_(st);
+  let r;
+  try {
+    r = btcnetBuild_(prev, now, function (pt) { const t = macroFetchText_(BN_API + pt[2]); return pt[1] === 'height' ? t : JSON.parse(t); });
+  } finally {
+    const s2 = bnSrv_(); s2.t = 0;
+    if (r && r.okN) { s2.n = 0; s2.off = 0; }
+    bnSrvSave_(s2);
+  }
+  const d = r.d;
+  if (!r.okN) {
+    BN_LAST_ERR = 'mempool.space に接続できません (' + r.firstErr + ')';
+    if (!prev) throw new Error(BN_LAST_ERR);
+    prev.errors = d.errors; prev.errAt = now;
+    pmWrite_('btcnet-latest.json', JSON.stringify(prev));   // at は変えない (次の回に取り直す)
+    return prev;
+  }
+  d.src = 'server';
+  return btcnetFinish_(d, now);
+}
+/** doPost pmBtcnet: アプリ (ブラウザ) が mempool.space から読んだ中身 { raw: { fees, mempool, diff, hash, height } }。
+ *  使うのは、サーバーからの取得を止めている時か、キャッシュが BN_TTL より古い時だけ。10分に1回まで (BN_APP_AT)。形はサーバーと同じ確かめ方 */
+function btcnetSaveApp_(data) {
+  const props = PropertiesService.getScriptProperties(), now = Date.now();
+  const raw = data && data.raw;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, error: '形が違います' };
+  if (JSON.stringify(raw).length > 60000) return { ok: false, error: '大きすぎます' };
+  if (raw.hash && Array.isArray(raw.hash.hashrates) && raw.hash.hashrates.length > 120) return { ok: false, error: 'ハッシュレートが多すぎます' };
+  if (now - Number(props.getProperty('BN_APP_AT') || 0) < BN_APP_MIN) return { ok: false, rate: true };
+  const prev = btcnetCache_(), off = bnSrvOff_(now);
+  if (!off && prev && prev.at && now - prev.at < BN_TTL) return { ok: true, used: false };
+  props.setProperty('BN_APP_AT', String(now));
+  const r = btcnetBuild_(prev, now, function (pt) {
+    const v = raw[pt[1]];
+    if (v == null || (pt[1] !== 'height' && typeof v !== 'object')) throw new Error('ありません');
+    return v;
+  });
+  if (!r.okN) return { ok: false, error: 'mempool.space の数字が読めませんでした (' + r.firstErr + ')' };
+  const d = r.d;
+  d.src = 'app';
+  if (off) { d.srvOff = { since: off, next: off + BN_PAUSE }; d.note = BN_NOTE; }
+  btcnetFinish_(d, now);
+  try { btcnetAlert_(d); } catch (e) { Logger.log('手数料の通知: ' + e); }
+  return { ok: true, used: true, btcnet: d, hist: btcnetHist_(120) };
 }
 /** 日ごとの記録 (直近 days 日) → { 日付: { fast, eco, mempoolMB, hashEH, diffProg } } */
 function btcnetHist_(days) {
@@ -5191,7 +5264,7 @@ function btcnetRead_(d) {
 function btcnetRecord_() {
   const d = btcnetData_(false);
   if (BN_LAST_ERR) throw new Error(BN_LAST_ERR);
-  btcnetAlert_(d);
+  if (!bnSrvOff_(Date.now())) btcnetAlert_(d);   // 止めている間は古い数字で知らせない (アプリから受け取った時に btcnetSaveApp_ が知らせる)
   return d;
 }
 /** 手数料 (速い) が feeHi sat/vB 以上 → 1通 (12時間に1回、BN_FEE_SENT)。手数料が取れなかった回は知らせない */
@@ -5412,11 +5485,112 @@ function l2Record_() {
   return d;
 }
 
+// ---------- (D) AIエージェント経済 (x402) ----------
+//  Agentic Finance Graph の公開 API (キー不要・CC BY 4.0。出典の表示が条件) と、Coinbase の x402 サービスの一覧 (Bazaar) の登録総数。
+//  確かめた形 (2026-12-14): GET https://agenticfinancegraph.com/api/state → { as_of, attribution, measured: { <metric_id>: { value (数), unit, as_of (ISO), stale, definition_id } }, live, cited, since, ... } (約170KB)
+//    使う definition_id: pay.events.v1 (支払いの件数)・pay.usd.total.v3 (支払いの金額・ドル)・rank.l7plus.v2 (支払いをしたエージェント)・reg.minted.base.v1 (Base の ERC-8004 登録)・x402.observed.events.v1 (x402 の受け取り先への支払い = 取りこぼしがあり得る最低の数)
+//    数は「見張っている範囲で数えたもの」で、市場全体の推計ではない (提供元の説明)
+//  GET https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources?limit=1 → { items: [...] (limit は効かず20件), pagination: { limit, offset, total }, x402Version }。total だけ使う
+const AG_URL = 'https://agenticfinancegraph.com/api/state';
+const AG_BZ_URL = 'https://api.cdp.coinbase.com/platform/v2/x402/discovery/resources?limit=1';
+const AG_SRC = 'Agentic Finance Graph';
+const AG_TTL = 175 * 60000;            // 3時間ごと (定期の取得 180分) より少し短く
+/** [名前, definition_id, metric_id (definition_id で見つからない時の予備)] */
+const AG_DEFS = [['pay', 'pay.events.v1', 'observed_pay_events'], ['usd', 'pay.usd.total.v3', 'observed_pay_usd_total'],
+  ['payers', 'rank.l7plus.v2', 'actors_l7_plus'], ['reg', 'reg.minted.base.v1', 'registrations_minted_total'], ['x402', 'x402.observed.events.v1', 'observed_x402_pay_events']];
+const AG_KEYS = AG_DEFS.map(function (x) { return x[0]; }).concat(['bz']);
+let AG_LAST_ERR = null;
+function agCache_() { try { return JSON.parse(pmRead_('agent-latest.json') || 'null'); } catch (e) { return null; } }
+/** Agentic Finance Graph → { pay: {v, at, stale}, ... }。数が1つも無ければ投げる */
+function agAfg_() {
+  const s = JSON.parse(macroFetchText_(AG_URL, { headers: { 'User-Agent': NEWS_UA, Accept: 'application/json' } }));
+  const pool = [];
+  ['measured', 'live'].forEach(function (k) { const o = s && s[k]; if (o && typeof o === 'object') Object.keys(o).forEach(function (id) { if (o[id] && typeof o[id] === 'object') pool.push([id, o[id]]); }); });
+  const out = {};
+  AG_DEFS.forEach(function (d) {
+    const hit = pool.filter(function (p) { return p[1].definition_id === d[1]; })[0] || pool.filter(function (p) { return p[0] === d[2]; })[0];
+    const v = hit ? Number(hit[1].value) : NaN;
+    if (!hit || hit[1].value == null || !isFinite(v) || v < 0) return;
+    const at = Date.parse(hit[1].as_of);
+    out[d[0]] = { v: Math.round(v), at: isNaN(at) ? null : at, stale: hit[1].stale === true };
+  });
+  if (!Object.keys(out).length) throw new Error('使う数が見つかりませんでした');
+  return out;
+}
+/** Bazaar の登録総数 */
+function agBz_() {
+  const s = JSON.parse(macroFetchText_(AG_BZ_URL, { headers: { Accept: 'application/json' } }));
+  const t = Number(s && s.pagination && s.pagination.total);
+  if (!(s && s.pagination && s.pagination.total != null) || !isFinite(t) || t < 0) throw new Error('総数がありませんでした');
+  return Math.round(t);
+}
+/** 日ごとの記録 (直近 days 日) → { 日付: { pay, usd, payers, reg, x402, bz } } */
+function agHist_(days) {
+  const from = pmJstDay_(Date.now() - days * 86400000), out = {};
+  hlMonths_(Date.now(), Math.ceil(days / 28) + 1).forEach(function (m) {
+    let f = {};
+    try { f = pmLoadJson_('agent-' + m + '.json'); } catch (e) {}
+    Object.keys(f).forEach(function (k) { if (k >= from) out[k] = f[k]; });
+  });
+  return out;
+}
+function agentData_(force) {
+  AG_LAST_ERR = null;
+  const prev = agCache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : AG_TTL)) return prev;
+  const d = { at: now, src: AG_SRC, m: (prev && prev.m) || {}, bz: prev && prev.bz != null ? prev.bz : null, bzAt: prev ? prev.bzAt || null : null, errors: [] };
+  let okN = 0;
+  try { d.m = agAfg_(); okN++; } catch (e) { d.errors.push(AG_SRC); Logger.log('Agentic Finance Graph: ' + e); }
+  try { d.bz = agBz_(); d.bzAt = now; okN++; } catch (e) { d.errors.push('Bazaar の登録数'); Logger.log('Bazaar: ' + e); }
+  if (!okN) {
+    AG_LAST_ERR = 'AIエージェント経済の数 (Agentic Finance Graph・Bazaar) を取得できませんでした';
+    if (!prev) throw new Error(AG_LAST_ERR);
+    prev.errors = [AG_SRC, 'Bazaar の登録数']; prev.errAt = now;
+    pmWrite_('agent-latest.json', JSON.stringify(prev));
+    return prev;
+  }
+  // 日ごとの行 (日本時間。その日の最後の値で上書き)
+  const day = pmJstDay_(now), name = 'agent-' + day.slice(0, 7) + '.json';
+  const row = {};
+  AG_DEFS.forEach(function (x) { if (d.m[x[0]]) row[x[0]] = d.m[x[0]].v; });
+  if (d.bz != null) row.bz = d.bz;
+  try { const f = pmLoadJson_(name); f[day] = row; pmWrite_(name, JSON.stringify(f)); } catch (e) { Logger.log(name + ' を保存できません: ' + e); }
+  // 前の日 (記録のある日のうち今日より前でいちばん新しい日) との差
+  const hist = agHist_(40), pd = Object.keys(hist).filter(function (k) { return k < day; }).sort().pop();
+  d.prevDay = pd || null; d.chg = {};
+  if (pd) AG_KEYS.forEach(function (k) { if (row[k] != null && hist[pd][k] != null) d.chg[k] = row[k] - hist[pd][k]; });
+  d.read = agRead_(d);
+  pmWrite_('agent-latest.json', JSON.stringify(d));
+  return d;
+}
+/** 差の書き方 (+2.1万件 / −3件) */
+function agChg_(x, unit) { return x == null ? '' : (x >= 0 ? '+' : '−') + (unit === 'usd' ? pmMoneyJa_(Math.abs(x)) : chCnt_(Math.abs(x)) + (unit || '')); }
+function agRead_(d) {
+  const out = [], m = d.m || {}, c = d.chg || {}, pd = d.prevDay ? '前日から' : '';
+  const ch = function (k, u) { return pd && c[k] != null ? ' (' + pd + ' ' + agChg_(c[k], u) + ')' : ''; };
+  if (m.pay || m.usd) out.push('見張っている範囲のエージェントの支払いは、合計 ' + (m.pay ? chCnt_(m.pay.v) + '件' + ch('pay', '件') : '-') + '・' + (m.usd ? '約' + pmMoneyJa_(m.usd.v) + ch('usd', 'usd') : '-') + ' です');
+  if (m.payers || m.reg) {
+    out.push('実際に支払いをしたエージェントは ' + (m.payers ? chCnt_(m.payers.v) + ch('payers', '') : '-') + '、Base に登録されたエージェントは ' + (m.reg ? chCnt_(m.reg.v) + ch('reg', '') : '-')
+      + (m.payers && m.reg && m.reg.v ? ' で、登録のうち支払いまでしたのは約 ' + chR_(m.payers.v / m.reg.v * 100, 1) + '% です' : ' です'));
+  }
+  if (m.x402) out.push('このうち x402 の形の支払いは ' + chCnt_(m.x402.v) + '件' + ch('x402', '件') + ' です (取りこぼしがあり得るので、少なくともこれだけある、という数です)');
+  if (d.bz != null) out.push('Coinbase の x402 サービスの一覧 (Bazaar) の登録は ' + d.bz.toLocaleString() + '件' + ch('bz', '件') + ' です');
+  const st = AG_DEFS.filter(function (x) { return m[x[0]] && m[x[0]].stale; }).length;
+  if (st) out.push('提供元で更新が遅れている数が ' + st + 'つあります (最後に数えた値のままです)');
+  return out;
+}
+/** 定期の取得 (SIDE_JOBS の agent)。両方落ちたら投げる (見張りに出る) */
+function agentRecord_() {
+  const d = agentData_(false);
+  if (AG_LAST_ERR) throw new Error(AG_LAST_ERR);
+  return d;
+}
+
 // ---------- まとめ・レポート ----------
 /** 毎朝のまとめ「■■ オンチェーン」(ntf_().dChain)。どれも記録が無ければ null */
 function pmChainSection_() {
-  const bn = btcnetCache_(), cm = cmCache_(), l2 = l2Cache_();
-  if (!bn && !cm && !l2) return null;
+  const bn = btcnetCache_(), cm = cmCache_(), l2 = l2Cache_(), ag = agCache_();
+  if (!bn && !cm && !l2 && !ag) return null;
   const lines = [], html = [];
   const sub = function (t) { lines.push('■ ' + t); html.push(pmMailSub_(t)); };
   const row = function (x) { lines.push('・' + x); html.push(pmMailRow_(esc(x))); };
@@ -5440,6 +5614,11 @@ function pmChainSection_() {
     sub('L2 の比較 (growthepie)');
     (l2.read || []).forEach(row);
     row('アクティブアドレス (1日・7日平均): ' + l2.list.slice(0, 5).map(function (c) { return c.n + ' ' + chCnt_(c.aa) + ' (' + chPct_(c.aa7) + ')'; }).join(' ／ '));
+  }
+  if (ag) {
+    sub('AIエージェント経済 (出典: ' + AG_SRC + '・Bazaar)');
+    (ag.read || []).forEach(row);
+    if ((ag.errors || []).length) row('一部取得できませんでした: ' + ag.errors.join('、'));
   }
   const note = 'MVRV などの目安は、過去によく見られた傾向で、先のことを当てるものではありません。';
   lines.push('・' + note);
@@ -5478,6 +5657,15 @@ function chainReportLines_(from) {
     if ((l2.read || []).length) lines.push('いまの読み取り: ' + l2.read.join(' ／ '));
     lines.push(pmMdTable_(['チェーン', 'アクティブアドレス', '7日の変化 (%)', '取引の数', '手数料 (ドル)', 'TVL (ドル)', 'ステーブルコイン (ドル)'],
       (l2.eth ? [l2.eth] : []).concat(l2.list).map(function (c) { return [c.n, v(c.aa), v(c.aa7), v(c.tx), v(c.fee), v(c.tvl), v(c.st)]; })));
+  } else lines.push('(まだ記録がありません)');
+  const ag = agCache_();
+  lines.push('### AIエージェント経済 (出典: ' + AG_SRC + '・Coinbase の Bazaar。日ごとの最後の値)');
+  lines.push('支払い = 見張っている範囲のエージェントのウォレットから、ほかのアドレスへの支払い (市場全体の推計ではない)。x402 の形 = そのうち x402 の受け取り先に届いたもの (取りこぼしがあり得る最低の数)。Bazaar = Coinbase の x402 サービスの一覧の登録数。');
+  if (ag) {
+    if ((ag.read || []).length) lines.push('いまの読み取り: ' + ag.read.join(' ／ '));
+    const hist = agHist_(400), ds = Object.keys(hist).filter(function (x) { return x >= from; }).sort();
+    if (ds.length) lines.push(pmMdTable_(['日付', '支払いの件数', '支払いの金額 (ドル)', '支払いをしたエージェント', '登録されたエージェント', 'x402 の形の支払い', 'Bazaar の登録数'],
+      ds.map(function (x) { const r = hist[x]; return [x, v(r.pay), v(r.usd), v(r.payers), v(r.reg), v(r.x402), v(r.bz)]; })));
   } else lines.push('(まだ記録がありません)');
   lines.push('');
   return lines;
@@ -6146,6 +6334,7 @@ const HEALTH_JOBS = [
   { k: 'l2',       n: 'L2 の比較 (growthepie)',             every: '6時間ごと', max: 24 },
   { k: 'snap',     n: 'ガバナンス投票 (Snapshot)',          every: '3時間ごと', max: 12 },
   { k: 'sec',      n: 'SEC の届出 (EDGAR)',                 every: '6時間ごと', max: 24 },
+  { k: 'agent',    n: 'AIエージェント経済 (x402)',          every: '3時間ごと', max: 12 },
   { k: 'resolve',  n: '決着の取り込み',                    every: '毎日5時',   max: 30 },
   { k: 'daily',    n: '日ごとの要約',                      every: '毎日5時',   max: 30 },
   { k: 'macrolog', n: 'マクロの日誌 (天気図)',             every: '毎日5時',   max: 30 },
@@ -6174,6 +6363,7 @@ const SIDE_JOBS = [
   { k: 'l2',     fn: l2Record_,         every: 360 },   // L2 の比較 (growthepie。大きいファイル1つ・6時間)
   { k: 'snap',   fn: snapRecord_,       every: 180 },   // ガバナンス投票 (Snapshot の GraphQL 2回・題の和訳は Gemini 1回まで)
   { k: 'sec',    fn: secRecord_,        every: 360 },   // SEC の届出 (EDGAR 12回まで・あいだ0.25秒)
+  { k: 'agent',  fn: agentRecord_,      every: 180 },   // AIエージェント経済 (Agentic Finance Graph 1回・Bazaar 1回)
 ];
 const SIDE_SLACK = 60000;   // 1分早くても動かす (トリガーの時刻のずれ)
 const SIDE_SECOND_MS = 60000;   // pmAlert の始まりからこれより短ければ、遅れている取得をもう1つ動かす
