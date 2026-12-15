@@ -500,10 +500,10 @@ test('doGet snap・sec: 合言葉が要る', () => {
 
 test('定期の取得と見張り: SIDE_JOBS に snap (180分)・sec (360分)。HEALTH_JOBS に2つ。ほかが動いたばかりなら時間になったものだけ動く', () => {
   const { gas, clock } = world();
-  assert.deepEqual(J(run(gas, 'SIDE_JOBS.slice(-3, -1).map(function (j) { return [j.k, j.every]; })')), [['snap', 180], ['sec', 360]]);
+  assert.deepEqual(J(run(gas, 'SIDE_JOBS.slice(-4, -2).map(function (j) { return [j.k, j.every]; })')), [['snap', 180], ['sec', 360]]);
   const hj = k => gas.get({ action: 'health' }).health.jobs.find(j => j.k === k);
   assert.deepEqual([hj('snap').n, hj('snap').every, hj('sec').n, hj('sec').every], ['ガバナンス投票 (Snapshot)', '3時間ごと', 'SEC の届出 (EDGAR)', '6時間ごと']);
-  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'agent'];
+  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'agent', 'x402eco'];
   const put = o => gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign(Object.fromEntries(others.map(k => [k, clock.now])), o)));
   put({ snap: clock.now - 2 * H, sec: clock.now - 5 * H });
   assert.equal(gas.ctx.pmSideJobs_(), null);
@@ -752,7 +752,7 @@ const MAIL = 'owner.name@example.com';
 const UA_SAVED = 'market-notes/1.0 (personal research) ' + MAIL;
 const KEY = 'himitsu-no-kotoba';
 const secWorld = o => world(Object.assign({ props: { API_SECRET: KEY } }, o));
-const OTHERS = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'snap', 'agent'];
+const OTHERS = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'snap', 'agent', 'x402eco'];
 /** sec 以外は動いたばかりにして (sec の控えは今ある分のまま)、pmSideJobs_ を1回 */
 const nextJob = w => { const last = JSON.parse(w.gas.props.getProperty('SIDE_LAST') || '{}'); OTHERS.forEach(k => { last[k] = w.clock.now; }); w.gas.props.setProperty('SIDE_LAST', JSON.stringify(last)); return w.gas.ctx.pmSideJobs_(); };
 const healthK = w => w.gas.get({ action: 'health', key: KEY }).health.jobs.find(j => j.k === 'sec');
@@ -820,7 +820,7 @@ test('SEC の名乗り: 状況は true/false だけ。メールは doGet・見�
 test('SEC の名乗り: 保存した後の最初の pmSideJobs_ で sec が動く (6時間の待ちを飛ばす)。控えの古い取得も取り直す', () => {
   const w = secWorld();
   w.gas.ctx.pmSideJobs_();
-  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'snap', 'agent'];
+  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'cm', 'l2', 'snap', 'agent', 'x402eco'];
   const put = () => w.gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign(Object.fromEntries(others.map(k => [k, w.clock.now])), { sec: w.clock.now })));
   w.gas.ctx.secRecord_();
   put();

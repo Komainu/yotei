@@ -10,21 +10,22 @@ const { mempoolFetch } = require('./helpers/mempool');
 const { cmFetch } = require('./helpers/coinmetrics');
 const { l2Fetch } = require('./helpers/l2');
 const { agentFetch } = require('./helpers/agent');
+const { x402ecoFetch } = require('./helpers/x402eco');
 
 const H = 3600000, M = 60000, DAY = 86400000;
 const J = x => JSON.parse(JSON.stringify(x));
 function world(opts) {
   opts = opts || {};
   const clock = createClock(opts.at || '2026-12-07T10:00:00+09:00');
-  const mp = mempoolFetch(clock, opts.mp), cm = cmFetch(clock, opts.cm), l2 = l2Fetch(clock, opts.l2), ag = agentFetch(clock, opts.ag);
+  const mp = mempoolFetch(clock, opts.mp), cm = cmFetch(clock, opts.cm), l2 = l2Fetch(clock, opts.l2), ag = agentFetch(clock, opts.ag), xe = x402ecoFetch(clock, opts.xe);
   const ok = o => ({ getResponseCode: () => 200, getContentText: () => JSON.stringify(o) });
   const fetch = (url, params) => {
-    const r = mp(url) || cm(url) || l2(url, params) || ag(url, params); if (r) return r;
+    const r = mp(url) || cm(url) || l2(url, params) || ag(url, params) || xe(url, params); if (r) return r;
     if (/gamma-api\.polymarket\.com\/markets/.test(url)) return ok([]);
     throw new Error('使わない: ' + url);
   };
   const gas = loadGas({ clock, fetch, props: Object.assign({ MAIL_TO: 'muse@example.com' }, opts.props) });
-  return { clock, gas, mp: mp.st, cm: cm.st, l2: l2.st, ag: ag.st };
+  return { clock, gas, mp: mp.st, cm: cm.st, l2: l2.st, ag: ag.st, xe: xe.st };
 }
 const file = (gas, name) => { const f = gas.drive.folderFiles('ポリマーケット記録').find(x => x.name === name); return f ? JSON.parse(f.content) : null; };
 const digest = gas => { gas.ctx.pmDigest(); return gas.mails.filter(m => /のまとめ/.test(m.subject)).pop(); };
@@ -355,12 +356,12 @@ test('doGet btcnet・cm・l2: 合言葉が要る', () => {
 
 test('定期の取得と見張り: SIDE_JOBS に btcnet (60分)・cm・l2 (360分)。HEALTH_JOBS に3つ。setup のあと pmAlert を回すと3つとも ok', () => {
   const { gas, clock } = world();
-  assert.deepEqual(J(require('node:vm').runInContext('SIDE_JOBS.slice(-6, -3).map(function (j) { return [j.k, j.every]; })', gas.ctx)), [['btcnet', 60], ['cm', 360], ['l2', 360]]);
+  assert.deepEqual(J(require('node:vm').runInContext('SIDE_JOBS.slice(-7, -4).map(function (j) { return [j.k, j.every]; })', gas.ctx)), [['btcnet', 60], ['cm', 360], ['l2', 360]]);
   const jobs = gas.get({ action: 'health' }).health.jobs, hj = k => jobs.find(j => j.k === k);
   assert.deepEqual([hj('btcnet').n, hj('btcnet').every, hj('cm').n, hj('cm').every, hj('l2').n, hj('l2').every],
     ['ビットコインのネットワーク (mempool.space)', '1時間ごと', 'オンチェーン指標 (Coin Metrics)', '6時間ごと', 'L2 の比較 (growthepie)', '6時間ごと']);
   // ほかが動いたばかりで、cm だけ6時間 (5分前) より前 → cm が動く。5時間前なら動かない
-  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'l2', 'snap', 'sec', 'agent'];
+  const others = ['opt', 'news', 'us', 'llama2', 'hl2', 'cg', 'okx', 'cmp2', 'cot', 'btcnet', 'l2', 'snap', 'sec', 'agent', 'x402eco'];
   const put = ago => gas.props.setProperty('SIDE_LAST', JSON.stringify(Object.assign(Object.fromEntries(others.map(k => [k, clock.now])), { cm: clock.now - ago })));
   put(5 * H);
   assert.equal(gas.ctx.pmSideJobs_(), null);
@@ -390,8 +391,8 @@ test('アプリ: 「⛓ オンチェーン」タブ (オプションの次)。�
     assert.ok(app.doc.querySelector('#tab-chain').classList.contains('active'));
     // 読み取り (4つの元をまとめて)
     const hs = [...app.doc.querySelectorAll('#chRead h4')].map(h => h.textContent);
-    assert.deepEqual(hs, ['🟧 ビットコインのネットワーク', '📏 オンチェーン指標 (ビットコイン)', '📏 オンチェーン指標 (イーサ)', '🧩 L2 の比較', '🤖 AIエージェント経済 (x402)']);
-    assert.equal(app.doc.querySelectorAll('#chRead li').length, 4 + 3 + 3 + 4 + 4);
+    assert.deepEqual(hs, ['🟧 ビットコインのネットワーク', '📏 オンチェーン指標 (ビットコイン)', '📏 オンチェーン指標 (イーサ)', '🧩 L2 の比較', '🤖 AIエージェント経済 (x402)', '📦 x402 の広がり']);
+    assert.equal(app.doc.querySelectorAll('#chRead li').length, 4 + 3 + 3 + 4 + 4 + 6);
     assert.ok(app.doc.querySelector('#chRead .term[data-term="mvrv"]'), '用語にリンク');
     // ビットコインのネットワーク
     assert.match(cardText(app, '#bnSum [data-bn="fee"]'), /送金手数料.*速い 2 sat\/vB.*安い 1 ・ 1時間 1 sat\/vB.*とても空いている/);
@@ -460,7 +461,7 @@ test('アプリ: 状態 — サーバー未設定・取得できない・前回�
   } finally { app.close(); }
   // 取得できない (前回も無い)
   const z = world();
-  z.mp.all = true; z.cm.code = 500; z.l2.down = true; z.ag.down.afg = true; z.ag.down.bz = true;
+  z.mp.all = true; z.cm.code = 500; z.l2.down = true; z.ag.down.afg = true; z.ag.down.bz = true; z.xe.down.npm = true; z.xe.down.reg = true; z.xe.down.gh = true;
   app = await openChain(z);
   try {
     assert.match(app.text('#bnSum'), /取得できませんでした: mempool\.space に接続できません/);
@@ -468,7 +469,8 @@ test('アプリ: 状態 — サーバー未設定・取得できない・前回�
     assert.match(app.text('#l2Tbl'), /取得できませんでした: growthepie \(L2 の比較\) を取得できませんでした: growthepie 503/);
     assert.match(app.text('#chRead'), /読み取れる材料がありません/);
     assert.match(app.text('#agSum'), /取得できませんでした: AIエージェント経済の数 \(Agentic Finance Graph・Bazaar\) を取得できませんでした/);
-    assert.match(app.text('#chInfo'), /一部取得できず \(4つ\)/);
+    assert.match(app.text('#xeSum'), /取得できませんでした: x402 の広がり \(npm・GitHub\) を取得できませんでした/);
+    assert.match(app.text('#chInfo'), /一部取得できず \(5つ\)/);
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
   // 前回の控え (端末) があり、サーバーが落ちている

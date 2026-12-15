@@ -167,9 +167,9 @@ test('毎朝のまとめ: オンチェーンの欄に「AIエージェント経�
   assert.doesNotMatch(m.body, /■ AIエージェント経済/);
 });
 
-test('定期の取得と見張り: SIDE_JOBS の最後に agent (180分)・HEALTH_JOBS に「AIエージェント経済 (x402)」3時間ごと', () => {
+test('定期の取得と見張り: SIDE_JOBS の最後から2つ目に agent (180分)・HEALTH_JOBS に「AIエージェント経済 (x402)」3時間ごと', () => {
   const w = world();
-  assert.deepEqual(J(vm.runInContext('SIDE_JOBS.slice(-1).map(function (j) { return [j.k, j.every]; })', w.gas.ctx)), [['agent', 180]]);
+  assert.deepEqual(J(vm.runInContext('SIDE_JOBS.slice(-2, -1).map(function (j) { return [j.k, j.every]; })', w.gas.ctx)), [['agent', 180]]);
   const j = w.gas.get({ action: 'health' }).health.jobs.find(x => x.k === 'agent');
   assert.deepEqual([j.n, j.every], ['AIエージェント経済 (x402)', '3時間ごと']);
   const others = J(vm.runInContext('SIDE_JOBS.map(function (j) { return j.k; })', w.gas.ctx)).filter(k => k !== 'agent');

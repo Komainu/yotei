@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.20';
+const GAS_VERSION = '2026.12.21';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -212,6 +212,11 @@ function doGetInner_(e) {
     let d = null, err = null;
     try { d = agentData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
     return json({ ok: !!d, version: GAS_VERSION, error: err || AG_LAST_ERR, agent: d, hist: agHist_(120) });
+  }
+  if (action === 'x402eco') {
+    let d = null, err = null;
+    try { d = x402EcoData_(e.parameter.force === '1'); } catch (x) { err = String(x && x.message || x); }
+    return json({ ok: !!d, version: GAS_VERSION, error: err || X4_LAST_ERR, x402eco: d, hist: x4Hist_(120) });
   }
   if (action === 'snap') {
     let d = null, err = null;
@@ -5586,11 +5591,146 @@ function agentRecord_() {
   return d;
 }
 
+// ---------- (E) x402 の広がり (npm のダウンロード数・GitHub・最新の版) ----------
+//  確かめた API (2026-12-16、どれもキー不要):
+//   npm  GET https://api.npmjs.org/downloads/range/last-month/<パッケージ> → { start, end, package, downloads: [{ downloads, day 'YYYY-MM-DD' }] (30日・UTC の日) }
+//        (scoped のパッケージはまとめて頼めないので1つずつ。数には CI・ミラーの自動の取得も入る)
+//   npm  GET https://registry.npmjs.org/@x402%2Fcore → { 'dist-tags': { latest }, time: { 版: ISO } } (大きいので /latest ではなく time が要る時だけ。ここでは dist-tags と time の latest だけ使う)
+//   GitHub GET https://api.github.com/repos/x402-foundation/x402 → { stargazers_count, forks_count, open_issues_count (PR も入る), pushed_at } (coinbase/x402 はこれのフォーク。
+//        キーなしは IP ごとに1時間60回までで、Apps Script は Google の IP を共有するので断られることがある → その部分は前回のまま)
+//   x402-foundation/x402 に GitHub の releases は無かった (2026-12-16) ので、版は npm の @x402/core で見る
+const X4_PKGS = [
+  // [パッケージ, 分け方, 日本語の説明, 自分のもの]
+  ['@x402/core', 'core', 'x402 の中心の部品 (v2)'], ['x402', 'core', 'x402 の中心の部品 (古い v1)'],
+  ['@x402/evm', 'chain', 'EVM (Base など) で払う部品'], ['@x402/svm', 'chain', 'Solana で払う部品'],
+  ['@x402/fetch', 'buy', '払う側 (エージェント) の部品'], ['@x402/axios', 'buy', '払う側 (エージェント) の部品'], ['x402-fetch', 'buy', '払う側 (v1)'], ['x402-axios', 'buy', '払う側 (v1)'],
+  ['@x402/express', 'sell', '売る側 (お店) の部品'], ['@x402/hono', 'sell', '売る側 (お店) の部品'], ['@x402/next', 'sell', '売る側 (お店) の部品'],
+  ['x402-express', 'sell', '売る側 (v1)'], ['x402-hono', 'sell', '売る側 (v1)'], ['x402-next', 'sell', '売る側 (v1)'],
+  ['@x402/mcp', 'mcp', 'AI の道具 (MCP) から払う部品'], ['@coinbase/x402', 'cb', 'Coinbase の支払い確認の部品'],
+  ['x402-precheck', 'own', 'あなたの部品 (x402-precheck)', true], ['@sankaku1128/x402-precheck-mcp', 'own', 'あなたの MCP サーバー', true],
+];
+const X4_GROUPS = { core: '中心の部品', chain: 'チェーンごとの部品', buy: '払う側 (エージェント)', sell: '売る側 (お店)', mcp: 'MCP', cb: 'Coinbase', own: 'あなたのパッケージ' };
+const X4_NPM = 'https://api.npmjs.org/downloads/range/last-month/';
+const X4_REG = 'https://registry.npmjs.org/@x402%2Fcore';
+const X4_GH = 'https://api.github.com/repos/x402-foundation/x402';
+const X4_TTL = 715 * 60000;   // 12時間ごと (npm の数は1日1回しか変わらない)
+let X4_LAST_ERR = null;
+function x4Cache_() { try { return JSON.parse(pmRead_('x402eco-latest.json') || 'null'); } catch (e) { return null; } }
+function x4Sum_(a) { return a.reduce(function (s, x) { return s + x; }, 0); }
+/** 前の7日と比べた % (前が0なら null) */
+function x4Chg_(d7, p7) { return p7 > 0 ? chR_((d7 / p7 - 1) * 100, 1) : null; }
+function x4Pkg_(p) {
+  const j = JSON.parse(macroFetchText_(X4_NPM + p[0].replace('/', '%2F'), { headers: { 'User-Agent': NEWS_UA } }));
+  const s = ((j && Array.isArray(j.downloads) && j.downloads) || []).filter(function (x) { return x && /^\d{4}-\d{2}-\d{2}$/.test(x.day) && isFinite(Number(x.downloads)); })
+    .map(function (x) { return [x.day, Math.max(0, Math.round(Number(x.downloads)))]; }).slice(-30);
+  if (s.length < 7) throw new Error('日ごとの数が足りません');
+  const v = s.map(function (x) { return x[1]; }), d7 = x4Sum_(v.slice(-7)), p7 = v.length >= 14 ? x4Sum_(v.slice(-14, -7)) : null;
+  return { n: p[0], g: p[1], ja: p[2], own: !!p[3], d7: d7, p7: p7, chg: p7 == null ? null : x4Chg_(d7, p7), d30: x4Sum_(v), last: s[s.length - 1][0], s: s };
+}
+/** 日ごとの記録 (GitHub の数・最新の版) → { 日付: { stars, forks, issues, ver } } */
+function x4Hist_(days) {
+  const from = pmJstDay_(Date.now() - days * 86400000), out = {};
+  hlMonths_(Date.now(), Math.ceil(days / 28) + 1).forEach(function (m) {
+    let f = {};
+    try { f = pmLoadJson_('x402eco-' + m + '.json'); } catch (e) {}
+    Object.keys(f).forEach(function (k) { if (k >= from) out[k] = f[k]; });
+  });
+  return out;
+}
+function x402EcoData_(force) {
+  X4_LAST_ERR = null;
+  const prev = x4Cache_(), now = Date.now();
+  if (prev && prev.at && now - prev.at < (force ? CH_FORCE_MIN : X4_TTL)) return prev;
+  const old = {};
+  ((prev && prev.pkgs) || []).forEach(function (p) { old[p.n] = p; });
+  const d = { at: now, pkgs: [], core: prev ? prev.core || null : null, gh: prev ? prev.gh || null : null, errors: [] };
+  let okN = 0, firstErr = null;
+  X4_PKGS.forEach(function (p) {
+    try { d.pkgs.push(x4Pkg_(p)); okN++; }
+    catch (e) { if (old[p[0]]) d.pkgs.push(Object.assign({}, old[p[0]], { stale: true })); d.errors.push(p[0]); if (!firstErr) firstErr = String(e && e.message || e).slice(0, 100); }
+  });
+  try {
+    const r = JSON.parse(macroFetchText_(X4_REG, { headers: { Accept: 'application/json', 'User-Agent': NEWS_UA } }));
+    const ver = r && r['dist-tags'] && r['dist-tags'].latest;
+    if (!ver || !/^[\w.\-+]{1,40}$/.test(ver)) throw new Error('版がありません');
+    const t = Date.parse(r.time && r.time[ver]);
+    d.core = { ver: ver, at: isNaN(t) ? null : t };
+    okN++;
+  } catch (e) { d.errors.push('最新の版 (npm)'); Logger.log('npm の版: ' + e); }
+  try {
+    const res = UrlFetchApp.fetch(X4_GH, { muteHttpExceptions: true, headers: { Accept: 'application/vnd.github+json', 'User-Agent': NEWS_UA } });
+    if (res.getResponseCode() !== 200) throw new Error('HTTP ' + res.getResponseCode());
+    const g = JSON.parse(res.getContentText());
+    const num = function (x) { const v = Number(x); return isFinite(v) && v >= 0 ? Math.round(v) : null; };
+    if (num(g.stargazers_count) == null) throw new Error('スターの数がありません');
+    const pt = Date.parse(g.pushed_at);
+    d.gh = { repo: 'x402-foundation/x402', stars: num(g.stargazers_count), forks: num(g.forks_count), issues: num(g.open_issues_count), pushed: isNaN(pt) ? null : pt, at: now };
+    okN++;
+  } catch (e) { d.errors.push('GitHub'); Logger.log('GitHub: ' + e); }
+  if (!okN) {
+    X4_LAST_ERR = 'x402 の広がり (npm・GitHub) を取得できませんでした (' + (firstErr || '') + ')';
+    if (!prev) throw new Error(X4_LAST_ERR);
+    prev.errors = d.errors; prev.errAt = now;
+    pmWrite_('x402eco-latest.json', JSON.stringify(prev));
+    return prev;
+  }
+  // 日ごとの行 (GitHub と版。ダウンロード数は npm が30日分持っているので残さない)
+  const day = pmJstDay_(now), name = 'x402eco-' + day.slice(0, 7) + '.json';
+  try {
+    const f = pmLoadJson_(name);
+    f[day] = { stars: d.gh ? d.gh.stars : null, forks: d.gh ? d.gh.forks : null, issues: d.gh ? d.gh.issues : null, ver: d.core ? d.core.ver : null };
+    pmWrite_(name, JSON.stringify(f));
+  } catch (e) { Logger.log(name + ' を保存できません: ' + e); }
+  // スターの7日の増え方 (記録が7日より前からある時)
+  if (d.gh) {
+    const h = x4Hist_(40), ks = Object.keys(h).sort().filter(function (k) { return h[k].stars != null; });
+    const base = ks.filter(function (k) { return k <= pmJstDay_(now - 7 * 86400000); }).pop();
+    d.gh.st7 = base ? d.gh.stars - h[base].stars : null;
+  }
+  d.groups = x4Groups_(d.pkgs);
+  d.read = x4Read_(d);
+  pmWrite_('x402eco-latest.json', JSON.stringify(d));
+  return d;
+}
+/** 分け方ごとの7日の合計 (own は除く) */
+function x4Groups_(pkgs) {
+  const out = {};
+  pkgs.forEach(function (p) {
+    if (!out[p.g]) out[p.g] = { g: p.g, ja: X4_GROUPS[p.g] || p.g, d7: 0, p7: 0, n: 0, pN: 0 };
+    const o = out[p.g]; o.d7 += p.d7; o.n++;
+    if (p.p7 != null) { o.p7 += p.p7; o.pN++; }
+  });
+  Object.keys(out).forEach(function (k) { const o = out[k]; o.chg = o.pN === o.n ? x4Chg_(o.d7, o.p7) : null; });
+  return out;
+}
+function x4Read_(d) {
+  const out = [], by = {}, G = d.groups || {};
+  (d.pkgs || []).forEach(function (p) { by[p.n] = p; });
+  const pc = function (x) { return x == null ? '' : ' (前の7日より ' + (x >= 0 ? '+' : '−') + chR_(Math.abs(x), 1) + '%)'; };
+  const v2 = by['@x402/core'], v1 = by['x402'];
+  if (v2 || v1) out.push('x402 の中心の部品は、直近7日で' + (v2 ? '新しい v2 (@x402/core) が ' + chCnt_(v2.d7) + '回' + pc(v2.chg) : '') + (v2 && v1 ? '、' : '') + (v1 ? '古い v1 (x402) が ' + chCnt_(v1.d7) + '回' + pc(v1.chg) : '') + ' ダウンロードされました');
+  if (G.buy || G.sell) out.push('払う側 (エージェント) の部品は合計 ' + (G.buy ? chCnt_(G.buy.d7) + '回' + pc(G.buy.chg) : '-') + '、売る側 (お店) の部品は合計 ' + (G.sell ? chCnt_(G.sell.d7) + '回' + pc(G.sell.chg) : '-') + ' です');
+  const grow = (d.pkgs || []).filter(function (p) { return !p.own && p.chg != null && p.d7 >= 1000; }).sort(function (a, b) { return b.chg - a.chg; })[0];
+  if (grow && grow.chg >= 10) out.push('いちばん伸びた部品は ' + grow.n + ' (' + grow.ja + ') で、前の7日より +' + chR_(grow.chg, 1) + '% です');
+  if (d.core && d.core.ver) out.push('最新の版は @x402/core ' + d.core.ver + (d.core.at ? ' (' + chMd_(d.core.at) + ' 公開)' : '') + ' です');
+  if (d.gh) out.push('GitHub (x402-foundation/x402) のスターは ' + d.gh.stars.toLocaleString() + (d.gh.st7 != null ? ' (7日で ' + (d.gh.st7 >= 0 ? '+' : '−') + Math.abs(d.gh.st7).toLocaleString() + ')' : '') + (d.gh.pushed ? '、最後の更新は ' + chMd_(d.gh.pushed) : '') + ' です');
+  const own = (d.pkgs || []).filter(function (p) { return p.own; });
+  if (own.length) out.push('あなたのパッケージは直近7日で ' + own.map(function (p) { return p.n + ' ' + p.d7.toLocaleString() + '回' + pc(p.chg); }).join('、') + ' です');
+  out.push('ダウンロード数には、開発の自動テストやミラーによる自動の取得も入ります (使っている人の数ではありません)');
+  return out;
+}
+/** 定期の取得 (SIDE_JOBS の x402eco)。全部落ちたら投げる */
+function x402EcoRecord_() {
+  const d = x402EcoData_(false);
+  if (X4_LAST_ERR) throw new Error(X4_LAST_ERR);
+  return d;
+}
+
 // ---------- まとめ・レポート ----------
 /** 毎朝のまとめ「■■ オンチェーン」(ntf_().dChain)。どれも記録が無ければ null */
 function pmChainSection_() {
-  const bn = btcnetCache_(), cm = cmCache_(), l2 = l2Cache_(), ag = agCache_();
-  if (!bn && !cm && !l2 && !ag) return null;
+  const bn = btcnetCache_(), cm = cmCache_(), l2 = l2Cache_(), ag = agCache_(), x4 = x4Cache_();
+  if (!bn && !cm && !l2 && !ag && !x4) return null;
   const lines = [], html = [];
   const sub = function (t) { lines.push('■ ' + t); html.push(pmMailSub_(t)); };
   const row = function (x) { lines.push('・' + x); html.push(pmMailRow_(esc(x))); };
@@ -5619,6 +5759,11 @@ function pmChainSection_() {
     sub('AIエージェント経済 (出典: ' + AG_SRC + '・Bazaar)');
     (ag.read || []).forEach(row);
     if ((ag.errors || []).length) row('一部取得できませんでした: ' + ag.errors.join('、'));
+  }
+  if (x4) {
+    sub('x402 の広がり (npm のダウンロード数・GitHub)');
+    (x4.read || []).forEach(row);
+    if ((x4.errors || []).length) row('一部取得できませんでした: ' + x4.errors.join('、'));
   }
   const note = 'MVRV などの目安は、過去によく見られた傾向で、先のことを当てるものではありません。';
   lines.push('・' + note);
@@ -5666,6 +5811,15 @@ function chainReportLines_(from) {
     const hist = agHist_(400), ds = Object.keys(hist).filter(function (x) { return x >= from; }).sort();
     if (ds.length) lines.push(pmMdTable_(['日付', '支払いの件数', '支払いの金額 (ドル)', '支払いをしたエージェント', '登録されたエージェント', 'x402 の形の支払い', 'Bazaar の登録数'],
       ds.map(function (x) { const r = hist[x]; return [x, v(r.pay), v(r.usd), v(r.payers), v(r.reg), v(r.x402), v(r.bz)]; })));
+  } else lines.push('(まだ記録がありません)');
+  const x4 = x4Cache_();
+  lines.push('### x402 の広がり (npm のダウンロード数・GitHub の x402-foundation/x402)');
+  lines.push('ダウンロード数は npm の数 (自動の取得も入る)。7日 = 直近7日の合計、前の7日との差は %。');
+  if (x4) {
+    if ((x4.read || []).length) lines.push('いまの読み取り: ' + x4.read.join(' ／ '));
+    lines.push(pmMdTable_(['パッケージ', '説明', '直近7日', '前の7日', '変化 (%)', '30日'], (x4.pkgs || []).map(function (p) { return [p.n, p.ja, v(p.d7), v(p.p7), v(p.chg), v(p.d30)]; })));
+    const hist = x4Hist_(400), ds = Object.keys(hist).filter(function (x) { return x >= from; }).sort();
+    if (ds.length) lines.push(pmMdTable_(['日付', 'GitHub のスター', 'フォーク', '開いている issue・PR', '@x402/core の版'], ds.map(function (x) { const r = hist[x]; return [x, v(r.stars), v(r.forks), v(r.issues), r.ver || '-']; })));
   } else lines.push('(まだ記録がありません)');
   lines.push('');
   return lines;
@@ -6335,6 +6489,7 @@ const HEALTH_JOBS = [
   { k: 'snap',     n: 'ガバナンス投票 (Snapshot)',          every: '3時間ごと', max: 12 },
   { k: 'sec',      n: 'SEC の届出 (EDGAR)',                 every: '6時間ごと', max: 24 },
   { k: 'agent',    n: 'AIエージェント経済 (x402)',          every: '3時間ごと', max: 12 },
+  { k: 'x402eco',  n: 'x402 の広がり (npm・GitHub)',        every: '12時間ごと', max: 36 },
   { k: 'resolve',  n: '決着の取り込み',                    every: '毎日5時',   max: 30 },
   { k: 'daily',    n: '日ごとの要約',                      every: '毎日5時',   max: 30 },
   { k: 'macrolog', n: 'マクロの日誌 (天気図)',             every: '毎日5時',   max: 30 },
@@ -6364,6 +6519,7 @@ const SIDE_JOBS = [
   { k: 'snap',   fn: snapRecord_,       every: 180 },   // ガバナンス投票 (Snapshot の GraphQL 2回・題の和訳は Gemini 1回まで)
   { k: 'sec',    fn: secRecord_,        every: 360 },   // SEC の届出 (EDGAR 12回まで・あいだ0.25秒)
   { k: 'agent',  fn: agentRecord_,      every: 180 },   // AIエージェント経済 (Agentic Finance Graph 1回・Bazaar 1回)
+  { k: 'x402eco', fn: x402EcoRecord_,   every: 720 },   // x402 の広がり (npm 18回・npm の版1回・GitHub 1回)
 ];
 const SIDE_SLACK = 60000;   // 1分早くても動かす (トリガーの時刻のずれ)
 const SIDE_SECOND_MS = 60000;   // pmAlert の始まりからこれより短ければ、遅れている取得をもう1つ動かす

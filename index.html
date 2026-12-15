@@ -568,6 +568,7 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 .ch-read h4{margin:10px 0 2px; font-size:12.5px; color:var(--muted)}
 .ch-read h4:first-of-type{margin-top:4px}
 .l2-tbl tr.l2-eth td{background:var(--card2)}
+.l2-tbl tr.xe-own td{background:var(--card2)}
 .l2-tbl tbody tr{cursor:default}
 @media (max-width:420px){ .l2-tbl th:nth-child(n+6), .l2-tbl td:nth-child(n+6){display:none} }
 /* ガバナンス投票 (Snapshot)・SEC の届出 (ニュースタブの上) */
@@ -855,6 +856,12 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
     <div class="hl-bar"><b>🤖 AIエージェント経済 (x402) <button class="gq" data-term="x402" aria-label="解説">?</button></b><span id="agInfo" class="pm-info" style="margin-left:auto"></span></div>
     <div id="agSum"></div>
     <div id="agCharts"></div>
+    <div id="xeArea">
+      <div class="hl-bar" style="margin-top:14px"><b>📦 x402 の広がり (npm・GitHub)</b><span id="xeInfo" class="pm-info" style="margin-left:auto"></span></div>
+      <div id="xeSum"></div>
+      <div id="xeTbl"></div>
+      <div id="xeCharts"></div>
+    </div>
   </div>
   <p class="hint">ソース: mempool.space (ビットコインのネットワーク)・Coin Metrics の無料公開データ (オンチェーン指標)・growthepie (L2)・<a href="https://agenticfinancegraph.com" target="_blank" rel="noopener">Agentic Finance Graph</a> (AIエージェント経済、CC BY 4.0)・Coinbase の Bazaar (x402 サービスの登録数)。サーバーが定期的に取り直しています (手数料などは1時間ごと、指標と L2 は6時間ごと、AIエージェント経済は3時間ごと)。読み取りは過去の傾向にもとづく目安で、売買の判断ではありません。</p>
 </section>
@@ -1189,9 +1196,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.20";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.21";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.20";
+const MIN_GAS_VERSION = "2026.12.21";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -2707,6 +2714,7 @@ const BN = { data: null, hist: {}, feeHi: 50, loading: false, error: "", srvOff:
 const CM = { data: null, loading: false, cur: "btc", error: "" };
 const L2 = { data: null, loading: false, sort: "aa", error: "" };
 const AG = { data: null, hist: {}, loading: false, error: "" };
+const XE = { data: null, hist: {}, loading: false, error: "" };
 const CM_ASSET_JA = { btc: "ビットコイン", eth: "イーサ" };
 const CM_ZONE = { low: ["平均の買値より安い", "g"], mid: ["ふつう", "y"], high: ["やや高め", "y"], hot: ["過熱", "r"] };
 const L2_SORTS = [["aa", "アクティブアドレス"], ["tx", "取引の数"], ["fee", "手数料"], ["aa7", "7日の変化"]];
@@ -2807,19 +2815,23 @@ function loadAgent(force){
   return chLoad(AG, force, { action: "agent", key: "ag_cache_v1", box: "#agSum", info: "#agInfo", take: d=>d.agent,
     save: d=>({ agent: d.agent, hist: d.hist || {} }), restore: c=>{ AG.data = c.agent; AG.hist = c.hist || {}; }, render: ()=>renderAgent() });
 }
-/** いちばん上の「🔎 いまの読み取り」(4つの元をまとめて) */
+function loadX402Eco(force){
+  return chLoad(XE, force, { action: "x402eco", key: "xe_cache_v1", box: "#xeSum", info: "#xeInfo", take: d=>d.x402eco,
+    save: d=>({ x402eco: d.x402eco, hist: d.hist || {} }), restore: c=>{ XE.data = c.x402eco; XE.hist = c.hist || {}; }, render: ()=>renderX402Eco() });
+}
+/** いちばん上の「🔎 いまの読み取り」(5つの元をまとめて) */
 function renderChRead(){
   const box = $("#chRead"); if(!box) return;
   const sec = (t, list) => list && list.length ? `<h4>${t}</h4><ul class="op-read">${list.map(x=>`<li>${linkTerms(esc(x))}</li>`).join("")}</ul>` : "";
   const cmR = CM.data && CM.data.read || {};
   const html = sec("🟧 ビットコインのネットワーク", BN.data && BN.data.read)
     + sec("📏 オンチェーン指標 (ビットコイン)", (cmR.btc || []).slice(0, 3)) + sec("📏 オンチェーン指標 (イーサ)", (cmR.eth || []).slice(0, 3))
-    + sec("🧩 L2 の比較", L2.data && L2.data.read) + sec("🤖 AIエージェント経済 (x402)", AG.data && AG.data.read);
-  const busy = BN.loading || CM.loading || L2.loading || AG.loading;
+    + sec("🧩 L2 の比較", L2.data && L2.data.read) + sec("🤖 AIエージェント経済 (x402)", AG.data && AG.data.read) + sec("📦 x402 の広がり", XE.data && XE.data.read);
+  const busy = BN.loading || CM.loading || L2.loading || AG.loading || XE.loading;
   box.innerHTML = `<div class="mc-w-h" style="margin-top:0">🔎 いまの読み取り</div><div class="ch-read">`
     + (html || `<div class="hint">${!state.settings.gasUrl ? "設定でサーバー (Apps Script) の URL を入れると表示されます" : busy ? "読み込み中です…" : "読み取れる材料がありません"}</div>`)
     + `</div><div class="hint">過去によく見られた傾向にもとづく目安です。先のことを当てるものではありません。</div>`;
-  const errs = [BN, CM, L2, AG].filter(o=>o.error).length;
+  const errs = [BN, CM, L2, AG, XE].filter(o=>o.error).length;
   $("#chInfo").textContent = busy ? "" : errs ? `一部取得できず (${errs}つ)` : "";
 }
 function renderBtcnet(){
@@ -2916,11 +2928,36 @@ function renderAgent(){
   $("#agCharts").innerHTML = `<div class="hl-charts">` + ch("x402d", "x402 の形の支払い (1日に増えた数)", daily("x402")) + ch("bz", "Bazaar の登録数 (記録)", series("bz")) + `</div>`;
   $("#agInfo").textContent = chAt(d.at) + " に確認" + ((d.errors || []).length ? ` ・ 一部取得できず (${d.errors.join("、")})` : "");
 }
+/** x402 の広がり: npm のダウンロード数 (直近7日・前の7日との差)・最新の版・GitHub のスター */
+function xePct(x){ return x == null || isNaN(x) ? "-" : (x >= 0 ? "+" : "−") + Math.abs(x).toFixed(Math.abs(x) >= 10 ? 0 : 1) + "%"; }
+function xeCls(x){ return x == null ? "" : x > 0 ? "up" : x < 0 ? "down" : ""; }
+function renderX402Eco(){
+  const d = XE.data; if(!d) return;
+  const by = {}; (d.pkgs || []).forEach(p=>by[p.n] = p);
+  const G = d.groups || {}, gh = d.gh, core = by["@x402/core"];
+  const card = (k, name, val, sub, chg) => `<div class="mc-card" data-xe="${k}"><div class="mc-h"><span>${esc(name)}</span></div><div class="mc-v">${esc(val)}</div><div class="mc-sub">${chg !== undefined ? `<span class="${xeCls(chg)}">${esc(xePct(chg))}</span> ` : ""}${esc(sub)}</div></div>`;
+  $("#xeSum").innerHTML = `<div class="hl-sum">`
+    + card("core", "中心の部品 (@x402/core)", core ? chCnt(core.d7) + "回" : "-", "直近7日 ・ 前の7日と比べて", core ? core.chg : null)
+    + card("buy", "払う側 (エージェント) の部品", G.buy ? chCnt(G.buy.d7) + "回" : "-", "直近7日の合計", G.buy ? G.buy.chg : null)
+    + card("sell", "売る側 (お店) の部品", G.sell ? chCnt(G.sell.d7) + "回" : "-", "直近7日の合計", G.sell ? G.sell.chg : null)
+    + card("gh", "GitHub のスター", gh ? Number(gh.stars).toLocaleString("en-US") : "-", gh ? (gh.st7 != null ? `7日で ${gh.st7 >= 0 ? "+" : "−"}${Math.abs(gh.st7).toLocaleString("en-US")}` : "7日の変化は記録がたまってから") + (gh.pushed ? ` ・ 最後の更新 ${chAt(gh.pushed)}` : "") : "取得できませんでした")
+    + card("ver", "最新の版", d.core && d.core.ver ? d.core.ver : "-", d.core && d.core.at ? chAt(d.core.at) + " 公開 (@x402/core)" : "@x402/core")
+    + `</div>`;
+  const rows = (d.pkgs || []).slice().sort((a, b)=>(b.own - a.own) || (b.d7 - a.d7));
+  $("#xeTbl").innerHTML = `<table class="l2-tbl"><thead><tr><th>パッケージ</th><th>直近7日</th><th>前の7日と</th><th>30日</th></tr></thead><tbody>`
+    + rows.map(p=>`<tr data-xepkg="${esc(p.n)}"${p.own ? ' class="xe-own"' : ""}><td><a href="https://www.npmjs.com/package/${esc(p.n)}" target="_blank" rel="noopener">${esc(p.n)}</a>${p.own ? " ⭐" : ""}<br><small>${esc(p.ja)}${p.stale ? " ・ 前回の数字" : ""}</small></td><td>${esc(Number(p.d7).toLocaleString("en-US"))}</td><td class="${xeCls(p.chg)}">${esc(xePct(p.chg))}</td><td>${esc(chCnt(p.d30))}</td></tr>`).join("")
+    + `</tbody></table><div class="hint">ダウンロード数は npm の数です。開発の自動テストやミラーによる自動の取得も入るので、使っている人の数ではありません。⭐ はあなたのパッケージです。</div>`;
+  const s = core && core.s ? core.s.map(r=>[r[0] + "T00", r[1]]) : [];
+  const own = by["@sankaku1128/x402-precheck-mcp"], os = own && own.s ? own.s.map(r=>[r[0] + "T00", r[1]]) : [];
+  const ch = (k, t, ser) => `<div class="hl-chart" data-xechart="${k}"><div class="t"><span>${t}</span><b>${esc(ser.length ? Number(ser[ser.length-1][1]).toLocaleString("en-US") + "回" : "-")}</b></div>${ser.length >= 2 ? hlLine(ser, {}) : `<div class="hint">数字がありません</div>`}</div>`;
+  $("#xeCharts").innerHTML = `<div class="hl-charts">` + ch("core", "@x402/core の1日のダウンロード (30日)", s) + ch("own", "あなたの MCP サーバーの1日のダウンロード (30日)", os) + `</div>`;
+  $("#xeInfo").textContent = chAt(d.at) + " に確認" + ((d.errors || []).length ? ` ・ 一部取得できず (${d.errors.join("、")})` : "");
+}
 $("#tab-chain").addEventListener("click", ev=>{
   if(ev.target.closest("[data-term]")) return;
   const a = ev.target.closest("[data-cmasset]"); if(a){ CM.cur = a.dataset.cmasset; renderCm(); return; }
   const s = ev.target.closest("[data-l2sort]"); if(s){ L2.sort = s.dataset.l2sort; renderL2(); return; }
-  if(ev.target.id === "chReload"){ loadBtcnet(true); loadCm(true); loadL2(true); loadAgent(true); }
+  if(ev.target.id === "chReload"){ loadBtcnet(true); loadCm(true); loadL2(true); loadAgent(true); loadX402Eco(true); }
 });
 /** ホームの「⛓ オンチェーン」のカードの中身 */
 function chTopBody(gas){
@@ -2960,6 +2997,15 @@ function chSignals(add){
   ((L2.data && L2.data.list) || []).filter(c=>c.aa >= 10000 && c.aa7 != null && c.aa7 >= 30)
     .forEach(c=>add("l2", c.k, hiScale(c.aa7, 30), "🧩", `${c.n} の利用者が増えています (L2)`, `アクティブアドレス 1日 ${chCnt(c.aa)} ・ 前の7日より ${chPct(c.aa7)}`, "chain"));
   agSignals(add);
+  xeSignals(add);
+}
+/** 今日の注目: @x402/core の直近7日が前の7日より +30% 以上・あなたのパッケージの直近7日が前の7日の2倍以上 (50回以上) */
+function xeSignals(add){
+  const d = XE.data; if(!d || !d.pkgs) return;
+  d.pkgs.forEach(p=>{
+    if(p.n === "@x402/core" && p.chg != null && p.chg >= 30) add("x402eco", p.n, hiScale(p.chg, 30), "📦", "x402 の中心の部品のダウンロードが増えています", `@x402/core 直近7日 ${chCnt(p.d7)}回 ・ 前の7日より ${xePct(p.chg)}`, "chain");
+    if(p.own && p.p7 != null && p.d7 >= 50 && p.d7 >= p.p7 * 2) add("x402eco", p.n, 70, "⭐", `あなたのパッケージがよく取得されています`, `${p.n} 直近7日 ${Number(p.d7).toLocaleString("en-US")}回 (前の7日 ${Number(p.p7).toLocaleString("en-US")}回)`, "chain");
+  });
 }
 /** 今日の注目: x402 の形の支払いの1日の増え方が、その前の7日の平均の2倍以上 (記録が8日分以上・前日の記録がある時だけ) */
 function agSignals(add){
@@ -4083,6 +4129,7 @@ const GLOSS = {
   mvrv: { n:"MVRV (時価総額 ÷ 実現時価総額)", a:["MVRV"], s:"いまの時価総額を、実現時価総額 (持っている人の買値の合計に近い値) で割ったもの。平均すると、持っている人がどれくらい得をしているかの目安です。", w:"目安として、1 未満は「平均の買値より安い」(歴史的には底に近いことが多い)、1〜2 はふつう、3 以上は過熱 (歴史的には天井に近いことが多い) と言われます。過去の傾向で、先のことは分かりません。", u:"利益の出ている人が多く、売りが出やすくなる。", d:"損をしている人が多い。", r:["realcap","mcap"] },
   realcap: { n:"実現時価総額", a:["実現時価総額"], s:"それぞれのコインを、最後に動いた (売り買いされた) 時の値段で数えて合計したもの。持っている人の買値の合計に近い値です。", w:"増えていれば、前より高い値段でコインが動いていて、新しいお金が入ってきているしるしです。", u:"新しいお金が入ってきている。", d:"安く手放す人が多く、お金が出ていっている。", r:["mvrv","mcap"] },
   activeaddr: { n:"アクティブアドレス", a:["アクティブアドレス"], s:"その日に送ったり受け取ったりした (使われた) アドレスの数です。", w:"使っている人の数の目安です。1人がいくつものアドレスを使うこともあるので、数そのものより増え方・減り方を見ます。", u:"使う人が増えている。", d:"使う人が減っている。", r:["l2","btc"] },
+  npmdl: { n:"npm のダウンロード数", a:["ダウンロード数"], s:"プログラムの部品を配る場所 (npm) で、その部品が取得された回数です。", w:"多いほど開発で使われている目安になります。ただし自動テストやミラーの取得も入るので、使っている人の数とは違います。前の週と比べた増え方を見るのが向いています。", u:"開発で使われる場面が増えている。", d:"使われる場面が減っている。", r:["x402"] },
   x402: { n:"x402", a:["x402"], s:"AI エージェントなどのプログラムが、ウェブの API を使う時にその場でステーブルコイン (USDC) で代金を払う仕組みです。Coinbase が中心になって作りました。", w:"人を介さずにエージェントどうしがお金を払い合う「AIエージェント経済」の土台です。支払いの数やサービスの登録数が増えていれば、実際に使われ始めているしるしです。", u:"エージェントの支払いやサービスが増えている。", d:"使われ方が落ち着いている。", r:["erc8004","l2"] },
   erc8004: { n:"ERC-8004 (エージェントの登録)", a:["ERC-8004"], s:"AI エージェントをブロックチェーン上に名簿として登録する決まりです。Base などで使われています。", w:"登録の数は「作られたエージェントの数」で、動いているエージェントの数ではありません。実際に支払いまでしたエージェントの数と比べると、使われている割合が分かります。", r:["x402"] },
   l2: { n:"レイヤー2 (L2)", a:["レイヤー2","L2"], s:"イーサリアムの上に作られた別のネットワーク (Base・Arbitrum・Optimism など)。取引をまとめてイーサリアム本体に記録することで、速く安く使えます。", w:"いまはイーサリアムの利用の多くが L2 で行われています。どの L2 に人が集まっているかで、新しいサービスやエアドロップの動きが見えます。", u:"その L2 に人とお金が集まっている。", d:"人が離れている。", r:["activeaddr","tvl","airdrop"] },
@@ -4825,7 +4872,7 @@ function switchTab(t){
   if(t==="hl" && !loaded.h2){ loaded.h2=1; loadHl2(); }
   if(t==="hl" && !loaded.okx){ loaded.okx=1; loadOkx(); }
   if(t==="opt" && !loaded.opt){ loaded.opt=1; loadOpt(); }
-  if(t==="chain" && !loaded.chain){ loaded.chain=1; loadBtcnet(); loadCm(); loadL2(); loadAgent(); }
+  if(t==="chain" && !loaded.chain){ loaded.chain=1; loadBtcnet(); loadCm(); loadL2(); loadAgent(); loadX402Eco(); }
   if(t==="news" && !loaded.news){ loaded.news=1; loadNews(); }
   if(t==="news" && !loaded.sx){ loaded.sx=1; loadSnap(); loadSec(); }
   if(t==="flow" && !loaded.flow){ loaded.flow=1; loadFlow(); }
@@ -4968,7 +5015,7 @@ function loadTop(){
   if(!loaded.cg){ loaded.cg = 1; loadCg(); }
   if(!loaded.okx){ loaded.okx = 1; loadOkx(); }
   if(!loaded.opt){ loaded.opt = 1; loadOpt(); }
-  if(!loaded.chain){ loaded.chain = 1; loadBtcnet(); loadCm(); loadL2(); loadAgent(); }
+  if(!loaded.chain){ loaded.chain = 1; loadBtcnet(); loadCm(); loadL2(); loadAgent(); loadX402Eco(); }
   if(!loaded.news){ loaded.news = 1; loadNews(); }
   if(!loaded.sx){ loaded.sx = 1; loadSnap(); loadSec(); }
   renderTop();
