@@ -173,3 +173,78 @@ test('アプリ: 今日の注目は @x402/core が +30% 以上か、あなたの
     assert.deepEqual(app.errors, []);
   } finally { app.close(); }
 });
+
+/* ---------- GitHub をブラウザから (2026-12-16・update44) ---------- */
+const KEY = 'himitsu-no-kotoba-123';
+const GH = { stars: 6900, forks: 2400, issues: 990, pushed: '2026-12-15T17:19:24Z' };
+
+test('pmX402Gh: サーバーの GitHub が断られている時だけ使う (src app・日ごとの行・読み取り)。新しければ使わない。10分に1回・合言葉が要る・形が違えば何もしない', () => {
+  const w = world({ props: { API_SECRET: KEY } });
+  assert.equal(w.gas.post({ key: KEY, action: 'pmX402Gh', gh: GH }).error, 'まだサーバーの記録がありません');
+  w.xe.code.gh = 403;
+  w.gas.get({ action: 'x402eco', key: KEY });
+  assert.deepEqual(J(w.gas.ctx.x4Cache_().errors), ['GitHub']);
+  assert.equal(w.gas.post({ action: 'pmX402Gh', gh: GH }).needKey, true);
+  for (const bad of [null, { stars: -1 }, { stars: 1.5 }, { stars: '6900' }, { stars: 1, forks: 'x' }, { stars: 1, pushed: 'きのう' }, [1]]) {
+    assert.equal(w.gas.post({ key: KEY, action: 'pmX402Gh', gh: bad }).ok, false, JSON.stringify(bad));
+  }
+  const r = w.gas.post({ key: KEY, action: 'pmX402Gh', gh: GH });
+  assert.equal(r.used, true);
+  const d = r.x402eco;
+  assert.deepEqual(J(d.gh), { repo: 'x402-foundation/x402', stars: 6900, forks: 2400, issues: 990, pushed: Date.parse(GH.pushed), at: w.clock.now, src: 'app', st7: null });
+  assert.deepEqual(d.errors, [], 'GitHub の失敗を消す');
+  assert.ok(d.read.includes('GitHub (x402-foundation/x402) のスターは 6,900、最後の更新は 12/16 です'));
+  assert.equal(file(w.gas, 'x402eco-2026-12.json')['2026-12-16'].stars, 6900);
+  assert.equal(w.gas.get({ action: 'x402eco', key: KEY }).x402eco.gh.src, 'app', 'doGet もその数字');
+  // すぐもう一度 → 新しいので使わない
+  assert.deepEqual(J(w.gas.post({ key: KEY, action: 'pmX402Gh', gh: GH })), { ok: true, used: false });
+  // 13時間後、サーバーがまた断られた → 前回 (アプリ) の数字のまま errors に GitHub → 受け取る。ただし10分以内は2回目を受け取らない
+  w.clock.tick(13 * H);
+  w.gas.get({ action: 'x402eco', key: KEY });
+  const c = w.gas.ctx.x4Cache_();
+  assert.deepEqual(J([c.errors, c.gh.stars, c.gh.src]), [['GitHub'], 6900, 'app']);
+  assert.equal(w.gas.post({ key: KEY, action: 'pmX402Gh', gh: Object.assign({}, GH, { stars: 6950 }) }).x402eco.gh.stars, 6950);
+  w.gas.get({ action: 'x402eco', key: KEY, force: '1' });   // 10分以内なので取りに行かない
+  w.clock.tick(5 * M);
+  w.gas.ctx.pmWrite_('x402eco-latest.json', JSON.stringify(Object.assign(w.gas.ctx.x4Cache_(), { errors: ['GitHub'] })));
+  assert.deepEqual(J(w.gas.post({ key: KEY, action: 'pmX402Gh', gh: GH })), { ok: false, rate: true });
+});
+
+test('アプリ: サーバーの GitHub が断られている時、ブラウザが GitHub を読んで渡す (「この端末から読んだ数字」)。6時間以内は読み直さない・サーバーが取れていれば読まない', async () => {
+  const w = world();
+  w.xe.code.gh = 403;
+  const calls = [];
+  const browser = async url => {
+    if (url !== 'https://api.github.com/repos/x402-foundation/x402') throw new TypeError('offline');
+    calls.push(url);
+    return { ok: true, status: 200, json: async () => ({ stargazers_count: 6900, forks_count: 2400, open_issues_count: 990, pushed_at: '2026-12-15T17:19:24Z', description: '<img src=x onerror=alert(1)>' }) };
+  };
+  const open = async storage => {
+    const app = await openApp({ clock: w.clock, gas: w.gas, fetch: browser, state: gasState, storage });
+    app.run('switchTab("chain")');
+    for (let i = 0; i < 12; i++) await app.settle();
+    return app;
+  };
+  let app = await open();
+  try {
+    assert.equal(calls.length, 1);
+    const t = s => app.doc.querySelector(s).textContent.replace(/\s+/g, ' ');
+    assert.match(t('#xeSum [data-xe="gh"]'), /6,900.*この端末から読んだ数字/);
+    assert.doesNotMatch(t('#xeInfo'), /一部取得できず/);
+    assert.equal(w.gas.ctx.x4Cache_().gh.src, 'app');
+    assert.equal(app.doc.querySelector('#xeArea img'), null);
+    assert.deepEqual(app.errors, []);
+  } finally { app.close(); }
+  // 6時間以内 (端末の控え) は読み直さない
+  app = await open({ xe_gh_at: JSON.stringify(w.clock.now) });
+  try { assert.equal(calls.length, 1); } finally { app.close(); }
+  // サーバーが自分で取れていれば読まない
+  const z = world();
+  const zc = [];
+  const app2 = await openApp({ clock: z.clock, gas: z.gas, fetch: async u => { zc.push(u); throw new TypeError('offline'); }, state: gasState });
+  try {
+    app2.run('switchTab("chain")');
+    for (let i = 0; i < 10; i++) await app2.settle();
+    assert.equal(zc.filter(u => /github/.test(u)).length, 0);
+  } finally { app2.close(); }
+});

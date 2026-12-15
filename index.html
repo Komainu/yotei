@@ -1196,9 +1196,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.21";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.22";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.21";
+const MIN_GAS_VERSION = "2026.12.22";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -2714,7 +2714,7 @@ const BN = { data: null, hist: {}, feeHi: 50, loading: false, error: "", srvOff:
 const CM = { data: null, loading: false, cur: "btc", error: "" };
 const L2 = { data: null, loading: false, sort: "aa", error: "" };
 const AG = { data: null, hist: {}, loading: false, error: "" };
-const XE = { data: null, hist: {}, loading: false, error: "" };
+const XE = { data: null, hist: {}, loading: false, error: "", ghBusy: false };
 const CM_ASSET_JA = { btc: "ビットコイン", eth: "イーサ" };
 const CM_ZONE = { low: ["平均の買値より安い", "g"], mid: ["ふつう", "y"], high: ["やや高め", "y"], hot: ["過熱", "r"] };
 const L2_SORTS = [["aa", "アクティブアドレス"], ["tx", "取引の数"], ["fee", "手数料"], ["aa7", "7日の変化"]];
@@ -2815,7 +2815,41 @@ function loadAgent(force){
   return chLoad(AG, force, { action: "agent", key: "ag_cache_v1", box: "#agSum", info: "#agInfo", take: d=>d.agent,
     save: d=>({ agent: d.agent, hist: d.hist || {} }), restore: c=>{ AG.data = c.agent; AG.hist = c.hist || {}; }, render: ()=>renderAgent() });
 }
-function loadX402Eco(force){
+async function loadX402Eco(force){
+  await chLoadXe(force);
+  const p = xeGhMaybe();
+  if(p) await p;
+}
+/* GitHub はキーなしだとサーバー (Google の IP) から断られるので、サーバーの GitHub が失敗している・無い・12時間より古い時だけ、
+   ブラウザが読んで pmX402Gh でサーバーに渡す。この端末で6時間に1回 (xe_gh_at) */
+const XE_GH_EVERY = 6 * 3600000, XE_GH_OLD = 12 * 3600000, XE_GH_API = "https://api.github.com/repos/x402-foundation/x402";
+function xeGhNeed(){ const d = XE.data; return !!(d && ((d.errors || []).includes("GitHub") || !d.gh || !d.gh.at || Date.now() - d.gh.at > XE_GH_OLD)); }
+function xeGhMaybe(){
+  if(XE.ghBusy || !state.settings.gasUrl || !xeGhNeed()) return null;
+  const last = Number(pmLS.get("xe_gh_at", 0)) || 0;
+  if(last && Date.now() - last < XE_GH_EVERY) return null;
+  pmLS.set("xe_gh_at", Date.now());
+  return xeGhFetch();
+}
+async function xeGhFetch(){
+  XE.ghBusy = true;
+  try{
+    const opt = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? { signal: AbortSignal.timeout(15000) } : {};
+    const r = await fetch(XE_GH_API, opt);
+    if(!r || !r.ok) throw new Error("HTTP " + (r && r.status));
+    const j = await r.json();
+    const n = x => Number.isInteger(x) && x >= 0 ? x : null;
+    if(n(j.stargazers_count) == null) throw new Error("スターの数がありません");
+    const res = await pmGasPost({ action: "pmX402Gh", gh: { stars: j.stargazers_count, forks: n(j.forks_count), issues: n(j.open_issues_count), pushed: typeof j.pushed_at === "string" ? j.pushed_at : null } });
+    if(res && res.used && res.x402eco){
+      XE.data = res.x402eco; XE.hist = res.hist || XE.hist;
+      pmLS.set("xe_cache_v1", { x402eco: XE.data, hist: XE.hist });
+      renderX402Eco(); renderChRead();
+    }
+  }catch(e){ /* 読めなければサーバーの数字のまま (表示は「一部取得できず (GitHub)」) */ }
+  finally{ XE.ghBusy = false; }
+}
+function chLoadXe(force){
   return chLoad(XE, force, { action: "x402eco", key: "xe_cache_v1", box: "#xeSum", info: "#xeInfo", take: d=>d.x402eco,
     save: d=>({ x402eco: d.x402eco, hist: d.hist || {} }), restore: c=>{ XE.data = c.x402eco; XE.hist = c.hist || {}; }, render: ()=>renderX402Eco() });
 }
@@ -2940,7 +2974,7 @@ function renderX402Eco(){
     + card("core", "中心の部品 (@x402/core)", core ? chCnt(core.d7) + "回" : "-", "直近7日 ・ 前の7日と比べて", core ? core.chg : null)
     + card("buy", "払う側 (エージェント) の部品", G.buy ? chCnt(G.buy.d7) + "回" : "-", "直近7日の合計", G.buy ? G.buy.chg : null)
     + card("sell", "売る側 (お店) の部品", G.sell ? chCnt(G.sell.d7) + "回" : "-", "直近7日の合計", G.sell ? G.sell.chg : null)
-    + card("gh", "GitHub のスター", gh ? Number(gh.stars).toLocaleString("en-US") : "-", gh ? (gh.st7 != null ? `7日で ${gh.st7 >= 0 ? "+" : "−"}${Math.abs(gh.st7).toLocaleString("en-US")}` : "7日の変化は記録がたまってから") + (gh.pushed ? ` ・ 最後の更新 ${chAt(gh.pushed)}` : "") : "取得できませんでした")
+    + card("gh", "GitHub のスター", gh ? Number(gh.stars).toLocaleString("en-US") : "-", gh ? (gh.src === "app" ? "この端末から読んだ数字 ・ " : "") + (gh.st7 != null ? `7日で ${gh.st7 >= 0 ? "+" : "−"}${Math.abs(gh.st7).toLocaleString("en-US")}` : "7日の変化は記録がたまってから") + (gh.pushed ? ` ・ 最後の更新 ${chAt(gh.pushed)}` : "") : "取得できませんでした")
     + card("ver", "最新の版", d.core && d.core.ver ? d.core.ver : "-", d.core && d.core.at ? chAt(d.core.at) + " 公開 (@x402/core)" : "@x402/core")
     + `</div>`;
   const rows = (d.pkgs || []).slice().sort((a, b)=>(b.own - a.own) || (b.d7 - a.d7));

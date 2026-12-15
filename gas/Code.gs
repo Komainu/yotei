@@ -16,7 +16,7 @@
  */
 
 /** このスクリプトの版数 (アプリ側で古いかどうか判定するのに使う) */
-const GAS_VERSION = '2026.12.21';
+const GAS_VERSION = '2026.12.22';
 
 // =====================================================================
 //  合言葉 (API_SECRET) — URLを知っているだけではデータを読み書きできないようにする
@@ -833,6 +833,7 @@ function pmDoPost_(data) {
   if (data.action === 'pmSecCiks') return secSaveCiks_(data);
   if (data.action === 'pmSecCos') return secSaveCos_(data);
   if (data.action === 'pmBtcnet') return btcnetSaveApp_(data);
+  if (data.action === 'pmX402Gh') return x4SaveGh_(data);
   return { ok: false, error: '不明な操作です' };
 }
 
@@ -5674,23 +5675,46 @@ function x402EcoData_(force) {
     pmWrite_('x402eco-latest.json', JSON.stringify(prev));
     return prev;
   }
-  // 日ごとの行 (GitHub と版。ダウンロード数は npm が30日分持っているので残さない)
+  return x4Finish_(d, now);
+}
+/** 日ごとの行 (GitHub と版。ダウンロード数は npm が30日分持っているので残さない)・スターの7日の増え方・読み取り・保存 */
+function x4Finish_(d, now) {
   const day = pmJstDay_(now), name = 'x402eco-' + day.slice(0, 7) + '.json';
   try {
     const f = pmLoadJson_(name);
     f[day] = { stars: d.gh ? d.gh.stars : null, forks: d.gh ? d.gh.forks : null, issues: d.gh ? d.gh.issues : null, ver: d.core ? d.core.ver : null };
     pmWrite_(name, JSON.stringify(f));
   } catch (e) { Logger.log(name + ' を保存できません: ' + e); }
-  // スターの7日の増え方 (記録が7日より前からある時)
-  if (d.gh) {
+  if (d.gh) {   // 記録が7日より前からある時だけ
     const h = x4Hist_(40), ks = Object.keys(h).sort().filter(function (k) { return h[k].stars != null; });
     const base = ks.filter(function (k) { return k <= pmJstDay_(now - 7 * 86400000); }).pop();
     d.gh.st7 = base ? d.gh.stars - h[base].stars : null;
   }
-  d.groups = x4Groups_(d.pkgs);
+  d.groups = x4Groups_(d.pkgs || []);
   d.read = x4Read_(d);
   pmWrite_('x402eco-latest.json', JSON.stringify(d));
   return d;
+}
+/** doPost pmX402Gh: GitHub はキーなしだと Apps Script (Google の IP) から断られる (2026-12-16 本番で確かめた) ので、
+ *  アプリ (ブラウザ) が読んだ { gh: { stars, forks, issues, pushed (ISO) } } を受け取る。
+ *  使うのはサーバーの GitHub が失敗している・数字が無い・12時間より古い時だけ。10分に1回まで (X4_GH_APP_AT)。合言葉が要る */
+const X4_GH_OLD = 12 * 3600000;
+function x4SaveGh_(data) {
+  const props = PropertiesService.getScriptProperties(), now = Date.now();
+  const g = data && data.gh;
+  const num = function (x) { return typeof x === 'number' && isFinite(x) && x >= 0 && x < 1e8 && Math.round(x) === x ? x : null; };
+  if (!g || typeof g !== 'object' || Array.isArray(g) || num(g.stars) == null || (g.forks != null && num(g.forks) == null) || (g.issues != null && num(g.issues) == null)
+    || (g.pushed != null && (typeof g.pushed !== 'string' || g.pushed.length > 40 || isNaN(Date.parse(g.pushed))))) return { ok: false, error: '形が違います' };
+  const d = x4Cache_();
+  if (!d) return { ok: false, error: 'まだサーバーの記録がありません' };
+  const need = (d.errors || []).indexOf('GitHub') >= 0 || !d.gh || !d.gh.at || now - d.gh.at > X4_GH_OLD;
+  if (!need) return { ok: true, used: false };
+  if (now - Number(props.getProperty('X4_GH_APP_AT') || 0) < BN_APP_MIN) return { ok: false, rate: true };
+  props.setProperty('X4_GH_APP_AT', String(now));
+  d.gh = { repo: 'x402-foundation/x402', stars: g.stars, forks: num(g.forks), issues: num(g.issues), pushed: g.pushed ? Date.parse(g.pushed) : null, at: now, src: 'app' };
+  d.errors = (d.errors || []).filter(function (x) { return x !== 'GitHub'; });
+  x4Finish_(d, now);
+  return { ok: true, used: true, x402eco: d, hist: x4Hist_(120) };
 }
 /** 分け方ごとの7日の合計 (own は除く) */
 function x4Groups_(pkgs) {
