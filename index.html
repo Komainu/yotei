@@ -851,7 +851,12 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
     <div id="l2Tbl"></div>
     <div id="l2Charts"></div>
   </div>
-  <p class="hint">ソース: mempool.space (ビットコインのネットワーク)・Coin Metrics の無料公開データ (オンチェーン指標)・growthepie (L2)。サーバーが定期的に取り直しています (手数料などは1時間ごと、指標と L2 は6時間ごと)。読み取りは過去の傾向にもとづく目安で、売買の判断ではありません。</p>
+  <div class="mc-cal" id="agBox">
+    <div class="hl-bar"><b>🤖 AIエージェント経済 (x402) <button class="gq" data-term="x402" aria-label="解説">?</button></b><span id="agInfo" class="pm-info" style="margin-left:auto"></span></div>
+    <div id="agSum"></div>
+    <div id="agCharts"></div>
+  </div>
+  <p class="hint">ソース: mempool.space (ビットコインのネットワーク)・Coin Metrics の無料公開データ (オンチェーン指標)・growthepie (L2)・<a href="https://agenticfinancegraph.com" target="_blank" rel="noopener">Agentic Finance Graph</a> (AIエージェント経済、CC BY 4.0)・Coinbase の Bazaar (x402 サービスの登録数)。サーバーが定期的に取り直しています (手数料などは1時間ごと、指標と L2 は6時間ごと、AIエージェント経済は3時間ごと)。読み取りは過去の傾向にもとづく目安で、売買の判断ではありません。</p>
 </section>
 
 <!-- ============ お金の流れ (DefiLlama) ============ -->
@@ -1184,9 +1189,9 @@ nav.tabs button:hover:not(.active){background:var(--card2)}
 /* ================= state ================= */
 const LS_KEY = "sakiyomi_v1";
 /* 版数: 更新のたびに日付を上げる。Mac・Windows・GitHubが同じ版か確認する用 */
-const APP_VERSION = "2026.12.19";   /* sw.js の VERSION も同じにする */
+const APP_VERSION = "2026.12.20";   /* sw.js の VERSION も同じにする */
 /* このアプリが前提とするサーバー(Apps Script)の最低版数 */
-const MIN_GAS_VERSION = "2026.12.19";
+const MIN_GAS_VERSION = "2026.12.20";
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
 let state = { settings: {} };
@@ -2698,9 +2703,10 @@ $("#tab-opt").addEventListener("click", ev=>{
 
 /* ================= オンチェーン (mempool.space・Coin Metrics・growthepie) ================= */
 /* 数字と読み取りの文はサーバー (btcnetData_ / cmData_ / l2Data_) が作る。チェーンの名前などは外から来る文字なので必ず esc */
-const BN = { data: null, hist: {}, feeHi: 50, loading: false, error: "" };
+const BN = { data: null, hist: {}, feeHi: 50, loading: false, error: "", srvOff: null, note: "", app: { busy: false, err: "", p: null } };
 const CM = { data: null, loading: false, cur: "btc", error: "" };
 const L2 = { data: null, loading: false, sort: "aa", error: "" };
+const AG = { data: null, hist: {}, loading: false, error: "" };
 const CM_ASSET_JA = { btc: "ビットコイン", eth: "イーサ" };
 const CM_ZONE = { low: ["平均の買値より安い", "g"], mid: ["ふつう", "y"], high: ["やや高め", "y"], hot: ["過熱", "r"] };
 const L2_SORTS = [["aa", "アクティブアドレス"], ["tx", "取引の数"], ["fee", "手数料"], ["aa7", "7日の変化"]];
@@ -2740,9 +2746,54 @@ async function chLoad(o, force, opt){
     else $(opt.info).textContent = "最新の取得に失敗しました。前回の内容を表示しています";
   }finally{ o.loading = false; renderChRead(); }
 }
-function loadBtcnet(force){
-  return chLoad(BN, force, { action: "btcnet", key: "bn_cache_v1", box: "#bnSum", info: "#bnInfo", take: d=>d.btcnet,
-    save: d=>({ btcnet: d.btcnet, hist: d.hist || {}, feeHi: d.feeHi }), restore: c=>{ BN.data = c.btcnet; BN.hist = c.hist || {}; if(c.feeHi) BN.feeHi = c.feeHi; }, render: ()=>renderBtcnet() });
+async function loadBtcnet(force){
+  await chLoad(BN, force, { action: "btcnet", key: "bn_cache_v1", box: "#bnSum", info: "#bnInfo", take: d=>d.btcnet || d.srvOff,
+    save: d=>({ btcnet: d.btcnet, hist: d.hist || {}, feeHi: d.feeHi, srvOff: d.srvOff || null, note: d.note || "" }),
+    restore: c=>{ if(c.btcnet) BN.data = c.btcnet; BN.hist = c.hist || BN.hist || {}; if(c.feeHi) BN.feeHi = c.feeHi; BN.srvOff = c.srvOff || null; BN.note = c.note || ""; }, render: ()=>renderBtcnet() });
+  const p = bnAppMaybe();
+  if(p) await p;
+}
+/* mempool.space がサーバー (Apps Script) からの問い合わせに応えない時 (2026-12)、ブラウザが直接読んで pmBtcnet でサーバーに渡す。
+   読むのは: サーバーが止めている (srvOff)・取れなかった・数字が無い・2時間より古い 時だけ。この端末で10分に1回 (bn_app_at) */
+const BN_APP_EVERY = 10 * 60000, BN_APP_OLD = 2 * 3600000, BN_APP_API = "https://mempool.space/api";
+function bnAppNeed(){ const d = BN.data; return !!(BN.srvOff || BN.error || !d || !d.at || Date.now() - d.at > BN_APP_OLD); }
+function bnAppMaybe(){
+  if(BN.app.busy || !state.settings.gasUrl || !bnAppNeed()) return null;
+  const last = Number(pmLS.get("bn_app_at", 0)) || 0;
+  if(last && Date.now() - last < BN_APP_EVERY) return null;
+  pmLS.set("bn_app_at", Date.now());
+  BN.app.p = bnAppFetch();
+  return BN.app.p;
+}
+async function bnAppFetch(){
+  BN.app.busy = true; BN.app.err = "";
+  const get = async (path, text) => {
+    const opt = typeof AbortSignal !== "undefined" && AbortSignal.timeout ? { signal: AbortSignal.timeout(15000) } : {};
+    const r = await fetch(BN_APP_API + path, opt);
+    if(!r || !r.ok) throw new Error("HTTP " + (r && r.status));
+    return text ? r.text() : r.json();
+  };
+  try{
+    const res = await Promise.allSettled([get("/v1/fees/recommended"), get("/mempool"), get("/v1/difficulty-adjustment"), get("/v1/mining/hashrate/3m"), get("/blocks/tip/height", true)]);
+    const v = i => res[i].status === "fulfilled" ? res[i].value : null;
+    const mp = v(1), hr = v(3), df = v(2);
+    const raw = {
+      fees: v(0),
+      mempool: mp ? { count: mp.count, vsize: mp.vsize, total_fee: mp.total_fee } : null,   /* fee_histogram は送らない */
+      diff: df ? { progressPercent: df.progressPercent, difficultyChange: df.difficultyChange, estimatedRetargetDate: df.estimatedRetargetDate,
+        remainingBlocks: df.remainingBlocks, previousRetarget: df.previousRetarget, nextRetargetHeight: df.nextRetargetHeight } : null,
+      hash: hr && Array.isArray(hr.hashrates) ? { hashrates: hr.hashrates.slice(-100).map(x=>({ timestamp: x && x.timestamp, avgHashrate: x && x.avgHashrate })), currentHashrate: hr.currentHashrate } : null,
+      height: v(4),
+    };
+    if(!Object.values(raw).some(x=>x != null)){ BN.app.err = "mempool.space から読めませんでした"; renderBtcnet(); return; }
+    const r = await pmGasPost({ action: "pmBtcnet", raw });
+    if(r && r.used && r.btcnet){
+      BN.data = r.btcnet; BN.hist = r.hist || BN.hist; BN.error = "";
+      pmLS.set("bn_cache_v1", { btcnet: BN.data, hist: BN.hist, feeHi: BN.feeHi, srvOff: BN.srvOff, note: BN.note });
+    }else if(r && !r.ok && !r.rate) BN.app.err = r.error || "サーバーに渡せませんでした";
+    renderBtcnet();
+  }catch(e){ BN.app.err = e.message; renderBtcnet(); }
+  finally{ BN.app.busy = false; renderChRead(); }
 }
 function loadCm(force){
   return chLoad(CM, force, { action: "cm", key: "cm_cache_v1", box: "#cmSum", info: "#cmInfo", take: d=>d.cm && d.cm.assets,
@@ -2752,23 +2803,28 @@ function loadL2(force){
   return chLoad(L2, force, { action: "l2", key: "l2_cache_v1", box: "#l2Tbl", info: "#l2Info", take: d=>d.l2 && d.l2.list,
     save: d=>d.l2, restore: c=>{ L2.data = c; }, render: ()=>renderL2() });
 }
-/** いちばん上の「🔎 いまの読み取り」(3つの元をまとめて) */
+function loadAgent(force){
+  return chLoad(AG, force, { action: "agent", key: "ag_cache_v1", box: "#agSum", info: "#agInfo", take: d=>d.agent,
+    save: d=>({ agent: d.agent, hist: d.hist || {} }), restore: c=>{ AG.data = c.agent; AG.hist = c.hist || {}; }, render: ()=>renderAgent() });
+}
+/** いちばん上の「🔎 いまの読み取り」(4つの元をまとめて) */
 function renderChRead(){
   const box = $("#chRead"); if(!box) return;
   const sec = (t, list) => list && list.length ? `<h4>${t}</h4><ul class="op-read">${list.map(x=>`<li>${linkTerms(esc(x))}</li>`).join("")}</ul>` : "";
   const cmR = CM.data && CM.data.read || {};
   const html = sec("🟧 ビットコインのネットワーク", BN.data && BN.data.read)
     + sec("📏 オンチェーン指標 (ビットコイン)", (cmR.btc || []).slice(0, 3)) + sec("📏 オンチェーン指標 (イーサ)", (cmR.eth || []).slice(0, 3))
-    + sec("🧩 L2 の比較", L2.data && L2.data.read);
-  const busy = BN.loading || CM.loading || L2.loading;
+    + sec("🧩 L2 の比較", L2.data && L2.data.read) + sec("🤖 AIエージェント経済 (x402)", AG.data && AG.data.read);
+  const busy = BN.loading || CM.loading || L2.loading || AG.loading;
   box.innerHTML = `<div class="mc-w-h" style="margin-top:0">🔎 いまの読み取り</div><div class="ch-read">`
     + (html || `<div class="hint">${!state.settings.gasUrl ? "設定でサーバー (Apps Script) の URL を入れると表示されます" : busy ? "読み込み中です…" : "読み取れる材料がありません"}</div>`)
     + `</div><div class="hint">過去によく見られた傾向にもとづく目安です。先のことを当てるものではありません。</div>`;
-  const errs = [BN, CM, L2].filter(o=>o.error).length;
+  const errs = [BN, CM, L2, AG].filter(o=>o.error).length;
   $("#chInfo").textContent = busy ? "" : errs ? `一部取得できず (${errs}つ)` : "";
 }
 function renderBtcnet(){
-  const d = BN.data; if(!d) return;
+  const d = BN.data;
+  if(!d){ if(BN.app.err || BN.srvOff) $("#bnSum").innerHTML = `<div class="empty">取得できませんでした: ${esc(BN.error ? BN.error + (BN.app.err ? " (この端末からも読めませんでした)" : "") : BN.app.err || BN.note)}</div>`; return; }
   const card = (k, n, t, v, sub) => `<div class="mc-card" data-bn="${k}"><div class="mc-h"><span>${esc(n)}</span>${t ? termBtn(t) : ""}</div><div class="mc-v">${v}</div><div class="mc-sub">${sub}</div></div>`;
   const f = d.fees, m = d.mempool, df = d.diff, h = d.hash;
   $("#bnSum").innerHTML = `<div class="hl-sum">`
@@ -2787,7 +2843,11 @@ function renderBtcnet(){
       <div class="hl-chart" data-bnchart="hash"><div class="t"><span>⛏ ハッシュレート (1日ごと・EH/s) ${termBtn("hashrate")}</span><b>${h ? esc(String(h.cur)) : "-"}</b></div>${hs.length >= 2 ? hlLine(hs, {}) : `<div class="hint">ハッシュレートを取得できませんでした</div>`}</div>
       <div class="hl-chart" data-bnchart="fee"><div class="t"><span>📼 送金手数料「速い」(記録・sat/vB) ${termBtn("satvb")}</span><b>${f ? esc(String(f.fast)) : "-"}</b></div>${days.length >= 2 ? hlLine(days.map(k=>[k + "T00", BN.hist[k].fast]), { second: days.map(k=>[k + "T00", BN.hist[k].eco]) }) : `<div class="hint">記録が2日分以上たまると描きます</div>`}</div>
     </div>${days.length >= 2 ? `<div class="hint">点線は「安い」の手数料です。</div>` : ""}`;
-  $("#bnInfo").textContent = chAt(d.at) + " 時点" + (d.height ? ` ・ ブロック ${Number(d.height).toLocaleString("en-US")}` : "") + ((d.errors || []).length ? ` ・ 一部取得できず (${d.errors.join("、")})` : "");
+  $("#bnInfo").textContent = chAt(d.at) + " 時点" + (d.src === "app" ? " (この端末から読んだ数字)" : "") + (d.height ? ` ・ ブロック ${Number(d.height).toLocaleString("en-US")}` : "") + ((d.errors || []).length ? ` ・ 一部取得できず (${d.errors.join("、")})` : "")
+    + (BN.error && BN.app.err ? " ・ 最新の取得に失敗しました。前回の内容を表示しています" : "");
+  let nt = $("#bnNote");
+  if(!nt){ nt = document.createElement("div"); nt.id = "bnNote"; nt.className = "hint"; $("#bnSum").after(nt); }
+  nt.textContent = (BN.srvOff || d.srvOff ? (BN.note || d.note || "") : "") + (BN.app.err ? (BN.srvOff || d.srvOff ? " ／ " : "") + "この端末から読めませんでした: " + BN.app.err : "");
 }
 function renderCm(){
   const c = CM.data; if(!c || !c.assets) return;
@@ -2835,11 +2895,32 @@ function renderL2(){
     + `</div>`;
   $("#l2Info").textContent = `${d.date ? d.date.slice(5).replace("-", "/") + " までの数字 ・ " : ""}${chAt(d.at)} に確認` + ((d.errors || []).length ? " ・ 一部取得できず" : "");
 }
+/** AIエージェント経済 (x402): 支払いの件数・金額・支払ったエージェント・x402 の形の支払い・Bazaar の登録数。前日からの差と記録の推移 */
+const AG_CARDS = [["pay", "支払いの件数", "件"], ["usd", "支払いの金額", "usd"], ["payers", "支払いをしたエージェント", ""], ["reg", "登録されたエージェント (Base)", ""], ["x402", "x402 の形の支払い", "件"], ["bz", "Bazaar の登録数", "件"]];
+function agVal(k){ const d = AG.data || {}; return k === "bz" ? d.bz : d.m && d.m[k] ? d.m[k].v : null; }
+function agFmt(v, u){ return v == null || isNaN(v) ? "-" : u === "usd" ? flUsd(v) : u === "件" && v < 1e5 ? Number(v).toLocaleString("en-US") + "件" : chCnt(v) + u; }
+function agSigned(x, u){ return x == null || isNaN(x) ? "-" : (x >= 0 ? "+" : "−") + agFmt(Math.abs(x), u); }
+function renderAgent(){
+  const d = AG.data; if(!d) return;
+  const c = d.chg || {}, m = d.m || {};
+  const sub = { pay: "見張っている範囲の支払い", usd: "見張っている範囲の合計", payers: m.payers && m.reg && m.reg.v ? `登録のうち約 ${(m.payers.v / m.reg.v * 100).toFixed(1)}%` : "実際に払ったことがある数",
+    reg: "ERC-8004 の登録 (使っていないものも含む)", x402: "取りこぼしがあり得る最低の数", bz: "Coinbase の x402 サービスの一覧" };
+  $("#agSum").innerHTML = `<div class="hl-sum">` + AG_CARDS.map(([k, n, u])=>{ const v = agVal(k), st = m[k] && m[k].stale;
+    return `<div class="mc-card" data-ag="${k}"><div class="mc-h"><span>${esc(n)}</span>${k === "x402" || k === "bz" ? termBtn("x402") : k === "reg" ? termBtn("erc8004") : ""}</div><div class="mc-v">${esc(agFmt(v, u))}</div>`
+      + `<div class="mc-sub">${d.prevDay ? `前日から <span class="${c[k] > 0 ? "up" : c[k] < 0 ? "down" : ""}">${esc(agSigned(c[k], u))}</span><br>` : ""}${esc(sub[k])}${st ? `<br><span class="ct-ext">提供元の更新が遅れています</span>` : ""}</div></div>`; }).join("")
+    + `</div><div class="hint">出典: Agentic Finance Graph (CC BY 4.0)。数は提供元が見張っている範囲で数えたもので、市場全体の推計ではありません。Bazaar の登録数は Coinbase の公開一覧の数です。</div>`;
+  const days = Object.keys(AG.hist || {}).sort();
+  const series = k => days.filter(x=>AG.hist[x] && AG.hist[x][k] != null).map(x=>[x + "T00", AG.hist[x][k]]);
+  const daily = k => { const s = series(k); return s.slice(1).map((r, i)=>[r[0], r[1] - s[i][1]]); };
+  const ch = (k, t, s) => `<div class="hl-chart" data-agchart="${k}"><div class="t"><span>${t}</span><b>${esc(s.length ? agFmt(s[s.length-1][1], "件") : "-")}</b></div>${s.length >= 2 ? hlLine(s, {}) : `<div class="hint">記録が${k.endsWith("d") ? "3" : "2"}日分以上たまると描きます</div>`}</div>`;
+  $("#agCharts").innerHTML = `<div class="hl-charts">` + ch("x402d", "x402 の形の支払い (1日に増えた数)", daily("x402")) + ch("bz", "Bazaar の登録数 (記録)", series("bz")) + `</div>`;
+  $("#agInfo").textContent = chAt(d.at) + " に確認" + ((d.errors || []).length ? ` ・ 一部取得できず (${d.errors.join("、")})` : "");
+}
 $("#tab-chain").addEventListener("click", ev=>{
   if(ev.target.closest("[data-term]")) return;
   const a = ev.target.closest("[data-cmasset]"); if(a){ CM.cur = a.dataset.cmasset; renderCm(); return; }
   const s = ev.target.closest("[data-l2sort]"); if(s){ L2.sort = s.dataset.l2sort; renderL2(); return; }
-  if(ev.target.id === "chReload"){ loadBtcnet(true); loadCm(true); loadL2(true); }
+  if(ev.target.id === "chReload"){ loadBtcnet(true); loadCm(true); loadL2(true); loadAgent(true); }
 });
 /** ホームの「⛓ オンチェーン」のカードの中身 */
 function chTopBody(gas){
@@ -2850,7 +2931,14 @@ function chTopBody(gas){
   return `<div class="hm-kpis"><div><small>BTC の送金手数料</small><b>${f ? esc(String(f.fast)) + " sat/vB" : "-"}</b><span>${f ? esc(chFeeLv(f.fast)) : "-"}</span></div>`
     + `<div><small>BTC の MVRV</small><b>${o && o.mvrv != null ? esc(o.mvrv.toFixed(2)) + " " + (MC_SIG[z[1]] || "") : "-"}</b><span>${z ? esc(z[0]) : "-"}</span></div>`
     + `<div><small>次の難易度調整</small><b>${df ? esc(chPct(df.change)) : "-"}</b><span>${df && df.retarget ? esc(chMd(df.retarget)) + " ごろ" : "-"}</span></div></div>`
-    + (best ? `<div class="hm-row"><div class="hm-row-main"><b>いちばん伸びた L2: ${esc(best.n)}</b><small>アクティブアドレス 1日 ${esc(chCnt(best.aa))}</small></div><span class="hm-num ${best.aa7 >= 0 ? "up" : "down"}">${esc(chPct(best.aa7))}</span></div>` : "");
+    + (best ? `<div class="hm-row"><div class="hm-row-main"><b>いちばん伸びた L2: ${esc(best.n)}</b><small>アクティブアドレス 1日 ${esc(chCnt(best.aa))}</small></div><span class="hm-num ${best.aa7 >= 0 ? "up" : "down"}">${esc(chPct(best.aa7))}</span></div>` : "")
+    + agTopRow();
+}
+/** ホームの「⛓ オンチェーン」に1行: x402 の形の支払いと前日からの差 */
+function agTopRow(){
+  const d = AG.data, x = d && d.m && d.m.x402; if(!x) return "";
+  const c = d.chg && d.chg.x402;
+  return `<div class="hm-row" data-ag-top="1"><div class="hm-row-main"><b>🤖 x402 の形の支払い ${esc(agFmt(x.v, "件"))}</b><small>AIエージェント経済 (Agentic Finance Graph)${d.bz != null ? ` ・ Bazaar の登録 ${esc(agFmt(d.bz, "件"))}` : ""}</small></div>${c != null && d.prevDay ? `<span class="hm-num ${c > 0 ? "up" : c < 0 ? "down" : ""}">${esc(agSigned(c, "件"))}</span>` : ""}</div>`;
 }
 /** 今日の注目: 手数料が基準以上・MVRV が 1 を下回った / 3 を上回った (7日以内)・2日以内の難易度調整 ±5%・ハッシュレートの1週間 −10%・L2 の7日 +30% */
 function chSignals(add){
@@ -2871,6 +2959,16 @@ function chSignals(add){
     if(L[2] > 3 && prev.some(x=>x <= 3)) add("mvrv", a, 65, "📏", `${CM_ASSET_JA[a]} の MVRV が 3 を上回りました`, `いま ${L[2].toFixed(2)} ・ 過熱の水準 (歴史的には天井に近いことが多い目安)`, "chain"); });
   ((L2.data && L2.data.list) || []).filter(c=>c.aa >= 10000 && c.aa7 != null && c.aa7 >= 30)
     .forEach(c=>add("l2", c.k, hiScale(c.aa7, 30), "🧩", `${c.n} の利用者が増えています (L2)`, `アクティブアドレス 1日 ${chCnt(c.aa)} ・ 前の7日より ${chPct(c.aa7)}`, "chain"));
+  agSignals(add);
+}
+/** 今日の注目: x402 の形の支払いの1日の増え方が、その前の7日の平均の2倍以上 (記録が8日分以上・前日の記録がある時だけ) */
+function agSignals(add){
+  const H = AG.hist || {}, days = Object.keys(H).sort().filter(k=>H[k] && H[k].x402 != null);
+  if(days.length < 9) return;
+  const inc = days.slice(1).map((k, i)=>H[k].x402 - H[days[i]].x402);
+  const last = inc[inc.length-1], base = inc.slice(-8, -1).reduce((a, b)=>a + b, 0) / 7;
+  if(!(base > 0) || !(last >= base * 2)) return;
+  add("x402", "pay", hiScale(last / base, 4), "🤖", "x402 の形の支払いが急に増えました", `1日で ${agSigned(last, "件")} ・ その前の7日の平均 (${agFmt(Math.round(base), "件")}) の ${(last / base).toFixed(1)}倍`, "chain");
 }
 
 /* ================= 米国のお金の流れ (財務省・NY連銀、日次) ================= */
@@ -3985,6 +4083,8 @@ const GLOSS = {
   mvrv: { n:"MVRV (時価総額 ÷ 実現時価総額)", a:["MVRV"], s:"いまの時価総額を、実現時価総額 (持っている人の買値の合計に近い値) で割ったもの。平均すると、持っている人がどれくらい得をしているかの目安です。", w:"目安として、1 未満は「平均の買値より安い」(歴史的には底に近いことが多い)、1〜2 はふつう、3 以上は過熱 (歴史的には天井に近いことが多い) と言われます。過去の傾向で、先のことは分かりません。", u:"利益の出ている人が多く、売りが出やすくなる。", d:"損をしている人が多い。", r:["realcap","mcap"] },
   realcap: { n:"実現時価総額", a:["実現時価総額"], s:"それぞれのコインを、最後に動いた (売り買いされた) 時の値段で数えて合計したもの。持っている人の買値の合計に近い値です。", w:"増えていれば、前より高い値段でコインが動いていて、新しいお金が入ってきているしるしです。", u:"新しいお金が入ってきている。", d:"安く手放す人が多く、お金が出ていっている。", r:["mvrv","mcap"] },
   activeaddr: { n:"アクティブアドレス", a:["アクティブアドレス"], s:"その日に送ったり受け取ったりした (使われた) アドレスの数です。", w:"使っている人の数の目安です。1人がいくつものアドレスを使うこともあるので、数そのものより増え方・減り方を見ます。", u:"使う人が増えている。", d:"使う人が減っている。", r:["l2","btc"] },
+  x402: { n:"x402", a:["x402"], s:"AI エージェントなどのプログラムが、ウェブの API を使う時にその場でステーブルコイン (USDC) で代金を払う仕組みです。Coinbase が中心になって作りました。", w:"人を介さずにエージェントどうしがお金を払い合う「AIエージェント経済」の土台です。支払いの数やサービスの登録数が増えていれば、実際に使われ始めているしるしです。", u:"エージェントの支払いやサービスが増えている。", d:"使われ方が落ち着いている。", r:["erc8004","l2"] },
+  erc8004: { n:"ERC-8004 (エージェントの登録)", a:["ERC-8004"], s:"AI エージェントをブロックチェーン上に名簿として登録する決まりです。Base などで使われています。", w:"登録の数は「作られたエージェントの数」で、動いているエージェントの数ではありません。実際に支払いまでしたエージェントの数と比べると、使われている割合が分かります。", r:["x402"] },
   l2: { n:"レイヤー2 (L2)", a:["レイヤー2","L2"], s:"イーサリアムの上に作られた別のネットワーク (Base・Arbitrum・Optimism など)。取引をまとめてイーサリアム本体に記録することで、速く安く使えます。", w:"いまはイーサリアムの利用の多くが L2 で行われています。どの L2 に人が集まっているかで、新しいサービスやエアドロップの動きが見えます。", u:"その L2 に人とお金が集まっている。", d:"人が離れている。", r:["activeaddr","tvl","airdrop"] },
   snapshot: { n:"ガバナンス投票 (Snapshot)", a:["ガバナンス投票","Snapshot"], s:"DeFi の団体 (DAO) が、トークンを持つ人の投票で決めごとをする仕組みです。Snapshot はその投票によく使われるサイトです。", w:"手数料の配り方・トークンの配布・お金 (トレジャリー) の使い道などが決まるので、トークンの値動きの材料になることがあります。", r:["quorum","airdrop","tvl"] },
   quorum: { n:"定足数 (クオーラム)", a:["定足数","クオーラム","quorum"], s:"投票が有効になるのに必要な、最低限の票の量です。", w:"賛成が多くても定足数に届かないと決まりません。締め切りが近いのに届いていない提案は、通らない可能性があります。", r:["snapshot"] },
@@ -4725,7 +4825,7 @@ function switchTab(t){
   if(t==="hl" && !loaded.h2){ loaded.h2=1; loadHl2(); }
   if(t==="hl" && !loaded.okx){ loaded.okx=1; loadOkx(); }
   if(t==="opt" && !loaded.opt){ loaded.opt=1; loadOpt(); }
-  if(t==="chain" && !loaded.chain){ loaded.chain=1; loadBtcnet(); loadCm(); loadL2(); }
+  if(t==="chain" && !loaded.chain){ loaded.chain=1; loadBtcnet(); loadCm(); loadL2(); loadAgent(); }
   if(t==="news" && !loaded.news){ loaded.news=1; loadNews(); }
   if(t==="news" && !loaded.sx){ loaded.sx=1; loadSnap(); loadSec(); }
   if(t==="flow" && !loaded.flow){ loaded.flow=1; loadFlow(); }
@@ -4868,7 +4968,7 @@ function loadTop(){
   if(!loaded.cg){ loaded.cg = 1; loadCg(); }
   if(!loaded.okx){ loaded.okx = 1; loadOkx(); }
   if(!loaded.opt){ loaded.opt = 1; loadOpt(); }
-  if(!loaded.chain){ loaded.chain = 1; loadBtcnet(); loadCm(); loadL2(); }
+  if(!loaded.chain){ loaded.chain = 1; loadBtcnet(); loadCm(); loadL2(); loadAgent(); }
   if(!loaded.news){ loaded.news = 1; loadNews(); }
   if(!loaded.sx){ loaded.sx = 1; loadSnap(); loadSec(); }
   renderTop();
